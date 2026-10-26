@@ -1,0 +1,35 @@
+[Unit]
+Description=Mall Backend (Go 教学项目)
+After=network-online.target mariadb.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+
+# 用专用低权限用户跑，不用 root。装机器时建：
+#   useradd --system --no-create-home --shell /sbin/nologin mallapp
+User=mallapp
+Group=mallapp
+
+WorkingDirectory=/opt/mall-backend
+EnvironmentFile=/opt/mall-backend/.env
+ExecStart=/opt/mall-backend/mall-server-linux
+Restart=on-failure
+RestartSec=3
+
+# 内存上限：目标机 1.8G 且还跑着别的业务，万一泄漏让它自己重启，
+# 而不是把整机拖进 OOM 连累邻居。正常只占 7MB 左右，192M 是留给突发流量的余量。
+MemoryMax=192M
+
+# 能收的最小权限
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+LimitNOFILE=65535
+
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
