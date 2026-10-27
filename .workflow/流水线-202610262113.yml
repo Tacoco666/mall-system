@@ -10,7 +10,7 @@ stages:
   - step: ut@golang
     name: ""
     displayName: Golang 单元测试
-    golangVersion: "1.12"
+    golangVersion: "1.27"
     commands:
     - "# 默认使用goproxy.cn用户可手动调整"
     - export GOPROXY=https://goproxy.cn
@@ -46,7 +46,7 @@ stages:
   - step: build@golang
     name: _1
     displayName: Golang 构建
-    golangVersion: "1.12"
+    golangVersion: "1.27"
     commands:
     - "# 默认使用goproxy.cn"
     - export GOPROXY=https://goproxy.cn
