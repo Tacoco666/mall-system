@@ -2,13 +2,20 @@ package middleware
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+	"mall-backend/internal/model"
 
 	"mall-backend/pkg/errcode"
+	appjwt "mall-backend/pkg/jwt"
 )
 
-const userIDKey = "user_id"
+//const userIDKey = "user_id"
+const (
+	userIDKey   = "user_id"
+	userRoleKey = "user_role"
+)
 
 // AuthRequired 校验 Authorization 头里的 JWT，并把 user_id 写入 context。
 //
@@ -42,8 +49,32 @@ const userIDKey = "user_id"
 //	curl -i -H "Authorization: Bearer <真token>" ...          → 200
 func AuthRequired(secret string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		_ = secret // 实现时删掉这行
-		replyUnauthorized(c, "鉴权中间件尚未实现")
+		//_ = secret // 实现时删掉这行
+		//replyUnauthorized(c, "鉴权中间件尚未实现")
+		auth := c.GetHeader("Authorization")
+		const prefix = "Bearer "
+
+		if !strings.HasPrefix(auth, prefix) {
+			replyUnauthorized(c, "请先登录")
+			return
+		}
+
+		tokenString := strings.TrimSpace(strings.TrimPrefix(auth, prefix))
+		if tokenString == "" {
+			replyUnauthorized(c, "请先登录")
+			return
+		}
+
+		claims, err := appjwt.Parse(tokenString, secret)
+		if err != nil {
+			replyUnauthorized(c, "未登录或登录已过期")
+			return
+		}
+
+		c.Set(userIDKey, claims.UserID)
+		c.Set(userRoleKey, claims.Role)
+
+		c.Next()
 	}
 }
 
@@ -53,10 +84,15 @@ func AuthRequired(secret string) gin.HandlerFunc {
 // 不负责「身份」——单独用没有任何意义。
 func AdminRequired() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
-			"code":    errcode.ErrForbidden.Code,
-			"message": "管理员校验尚未实现",
-		})
+		role, _ := c.Get(userRoleKey)
+		if role != model.RoleAdmin {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+				"code":    errcode.ErrForbidden.Code,
+				"message": errcode.ErrForbidden.Message,
+			})
+			return
+		}
+		c.Next()
 	}
 }
 
@@ -72,7 +108,14 @@ func CurrentUserID(c *gin.Context) uint64 {
 	}
 	return 0
 }
-
+func CurrentUserRole(c *gin.Context) string {
+	if v, ok := c.Get(userRoleKey); ok {
+		if role, ok := v.(string); ok {
+			return role
+		}
+	}
+	return ""
+}
 func replyUnauthorized(c *gin.Context, msg string) {
 	c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 		"code":    errcode.ErrUnauthorized.Code,

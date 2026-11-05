@@ -23,6 +23,7 @@ func newTestRouter() http.Handler {
 		// 分类 handler 依赖 service，service 依赖 repo。
 		// 这里只用路由，不会真的调它，所以 repo 传 nil 是安全的。
 		Category: handler.NewCategoryHandler(service.NewCategoryService(nil)),
+		User:     handler.NewUserHandler(service.NewUserService(nil, cfg.JWTSecret, cfg.JWTExpire)),
 		TODO:     &handler.TODOHandler{},
 	})
 }

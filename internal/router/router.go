@@ -17,6 +17,7 @@ import (
 type Deps struct {
 	Config   *config.Config
 	Category *handler.CategoryHandler
+	User     *handler.UserHandler
 	TODO     *handler.TODOHandler
 }
 
@@ -45,9 +46,12 @@ func New(d Deps) *gin.Engine {
 	//   dto/category.go → repository/category.go → service/category.go → handler/category.go
 	v1.GET("/categories", d.Category.List)
 	v1.GET("/categories/:id", d.Category.Get)
-	v1.POST("/categories", d.Category.Create)
-	v1.PUT("/categories/:id", d.Category.Update)
-	v1.DELETE("/categories/:id", d.Category.Delete)
+	//v1.POST("/categories", d.Category.Create)
+	//v1.PUT("/categories/:id", d.Category.Update)
+	//v1.DELETE("/categories/:id", d.Category.Delete)
+	v1.POST("/categories", middleware.AuthRequired(d.Config.JWTSecret), middleware.AdminRequired(), d.Category.Create)
+	v1.PUT("/categories/:id", middleware.AuthRequired(d.Config.JWTSecret), middleware.AdminRequired(), d.Category.Update)
+	v1.DELETE("/categories/:id", middleware.AuthRequired(d.Config.JWTSecret), middleware.AdminRequired(), d.Category.Delete)
 
 	// ==================== 商品 ====================
 	v1.GET("/products", d.TODO.TODO("商品列表：分页 + 分类筛选 + 关键词 + 价格排序"))
@@ -57,8 +61,10 @@ func New(d Deps) *gin.Engine {
 	v1.DELETE("/products/:id", d.TODO.TODO("删除商品（软删除）"))
 
 	// ==================== 用户 ====================
-	v1.POST("/auth/register", d.TODO.TODO("注册：bcrypt 存密码 + 手机号唯一"))
-	v1.POST("/auth/login", d.TODO.TODO("登录：校验密码 + 签发 JWT"))
+	//v1.POST("/auth/register", d.TODO.TODO("注册：bcrypt 存密码 + 手机号唯一"))
+	//v1.POST("/auth/login", d.TODO.TODO("登录：校验密码 + 签发 JWT"))
+	v1.POST("/auth/register", d.User.Register)
+	v1.POST("/auth/login", d.User.Login)
 
 	// ==================== 需要登录才能访问的接口 ====================
 	// 这组接口目前没有鉴权保护，保持裸奔是为了本地调用方便。
@@ -68,10 +74,11 @@ func New(d Deps) *gin.Engine {
 	//	secured := v1.Group("", middleware.AuthRequired(d.Config.JWTSecret))
 	//
 	// 整组接口就都受保护了 —— 包括后面新增的。这就是「路由组」的价值。
-	secured := v1.Group("")
+	//secured := v1.Group("")
+	secured := v1.Group("", middleware.AuthRequired(d.Config.JWTSecret))
 
 	// —— 用户 ——
-	secured.GET("/users/me", d.TODO.TODO("获取当前登录用户信息"))
+	secured.GET("/users/me", d.User.Me)
 
 	// —— 购物车 ——
 	secured.GET("/cart", d.TODO.TODO("查看购物车"))
@@ -92,7 +99,7 @@ func New(d Deps) *gin.Engine {
 	v1.POST("/payments/mock/notify", d.TODO.TODO("支付回调：验签 + 幂等 + 改订单状态"))
 
 	// ==================== 后台 ====================
-	admin := v1.Group("/admin")
+	admin := v1.Group("/admin", middleware.AuthRequired(d.Config.JWTSecret), middleware.AdminRequired())
 	{
 		admin.GET("/orders", d.TODO.TODO("后台订单列表（需要管理员身份）"))
 		admin.POST("/products/:id/status", d.TODO.TODO("商品上下架"))
