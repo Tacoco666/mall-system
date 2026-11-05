@@ -65,10 +65,15 @@ func main() {
 	categorySvc := service.NewCategoryService(categoryRepo)
 	categoryHandler := handler.NewCategoryHandler(categorySvc)
 
+	userRepo := repository.NewUserRepo(gdb)
+	userSvc := service.NewUserService(userRepo, cfg.JWTSecret, cfg.JWTExpire)
+	userHandler := handler.NewUserHandler(userSvc)
+
 	// ---------- 4. 路由 ----------
 	r := router.New(router.Deps{
 		Config:   cfg,
 		Category: categoryHandler,
+		User:     userHandler,
 		TODO:     &handler.TODOHandler{},
 	})
 
