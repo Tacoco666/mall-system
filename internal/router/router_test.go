@@ -24,6 +24,7 @@ func newTestRouter() http.Handler {
 		// 这里只用路由，不会真的调它，所以 repo 传 nil 是安全的。
 		Category: handler.NewCategoryHandler(service.NewCategoryService(nil)),
 		User:     handler.NewUserHandler(service.NewUserService(nil, cfg.JWTSecret, cfg.JWTExpire)),
+		Product:  handler.NewProductHandler(service.NewProductService(nil, nil)),
 		TODO:     &handler.TODOHandler{},
 	})
 }
@@ -46,11 +47,12 @@ func TestHealthz(t *testing.T) {
 
 func Test未实现的接口返回501并说明功能(t *testing.T) {
 	w := httptest.NewRecorder()
-	newTestRouter().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/products", nil))
+	newTestRouter().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/payments/mock/notify", nil))
 
 	if w.Code != http.StatusNotImplemented {
 		t.Fatalf("期望 501，实际 %d", w.Code)
 	}
+
 	var body struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
@@ -61,8 +63,7 @@ func Test未实现的接口返回501并说明功能(t *testing.T) {
 	if body.Code != 50001 {
 		t.Errorf("期望业务码 50001，实际 %d", body.Code)
 	}
-	// 消息里必须说清这个接口要做什么，否则 501 等于废话
-	if !strings.Contains(body.Message, "商品列表") {
+	if !strings.Contains(body.Message, "支付回调") {
 		t.Errorf("提示里应该写明接口功能，实际是: %s", body.Message)
 	}
 }
