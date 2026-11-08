@@ -18,6 +18,7 @@ type Deps struct {
 	Config   *config.Config
 	Category *handler.CategoryHandler
 	User     *handler.UserHandler
+	Product  *handler.ProductHandler
 	TODO     *handler.TODOHandler
 }
 
@@ -54,11 +55,17 @@ func New(d Deps) *gin.Engine {
 	v1.DELETE("/categories/:id", middleware.AuthRequired(d.Config.JWTSecret), middleware.AdminRequired(), d.Category.Delete)
 
 	// ==================== 商品 ====================
-	v1.GET("/products", d.TODO.TODO("商品列表：分页 + 分类筛选 + 关键词 + 价格排序"))
-	v1.GET("/products/:id", d.TODO.TODO("商品详情"))
-	v1.POST("/products", d.TODO.TODO("创建商品"))
-	v1.PUT("/products/:id", d.TODO.TODO("更新商品"))
-	v1.DELETE("/products/:id", d.TODO.TODO("删除商品（软删除）"))
+	//v1.GET("/products", d.TODO.TODO("商品列表：分页 + 分类筛选 + 关键词 + 价格排序"))
+	//v1.GET("/products/:id", d.TODO.TODO("商品详情"))
+	//v1.POST("/products", d.TODO.TODO("创建商品"))
+	//v1.PUT("/products/:id", d.TODO.TODO("更新商品"))
+	//v1.DELETE("/products/:id", d.TODO.TODO("删除商品（软删除）"))
+
+	v1.GET("/products", d.Product.List)
+	v1.GET("/products/:id", d.Product.Get)
+	v1.POST("/products", d.Product.Create)
+	v1.PUT("/products/:id", d.Product.Update)
+	v1.DELETE("/products/:id", d.Product.Delete)
 
 	// ==================== 用户 ====================
 	//v1.POST("/auth/register", d.TODO.TODO("注册：bcrypt 存密码 + 手机号唯一"))
