@@ -67,6 +67,9 @@ func main() {
 	productRepo := repository.NewProductRepo(gdb)
 	productSvc := service.NewProductService(productRepo, categoryRepo)
 	productHandler := handler.NewProductHandler(productSvc)
+	cartRepo := repository.NewCartRepo(gdb)
+	cartSvc := service.NewCartService(cartRepo, productRepo)
+	cartHandler := handler.NewCartHandler(cartSvc)
 
 	userRepo := repository.NewUserRepo(gdb)
 	userSvc := service.NewUserService(userRepo, cfg.JWTSecret, cfg.JWTExpire)
@@ -78,6 +81,7 @@ func main() {
 		Category: categoryHandler,
 		User:     userHandler,
 		Product:  productHandler,
+		Cart:     cartHandler,
 		TODO:     &handler.TODOHandler{},
 	})
 

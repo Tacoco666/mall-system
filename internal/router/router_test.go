@@ -25,6 +25,7 @@ func newTestRouter() http.Handler {
 		Category: handler.NewCategoryHandler(service.NewCategoryService(nil)),
 		User:     handler.NewUserHandler(service.NewUserService(nil, cfg.JWTSecret, cfg.JWTExpire)),
 		Product:  handler.NewProductHandler(service.NewProductService(nil, nil)),
+		Cart:     handler.NewCartHandler(service.NewCartService(nil, nil)),
 		TODO:     &handler.TODOHandler{},
 	})
 }

@@ -19,6 +19,7 @@ type Deps struct {
 	Category *handler.CategoryHandler
 	User     *handler.UserHandler
 	Product  *handler.ProductHandler
+	Cart     *handler.CartHandler
 	TODO     *handler.TODOHandler
 }
 
@@ -88,10 +89,14 @@ func New(d Deps) *gin.Engine {
 	secured.GET("/users/me", d.User.Me)
 
 	// —— 购物车 ——
-	secured.GET("/cart", d.TODO.TODO("查看购物车"))
-	secured.POST("/cart/items", d.TODO.TODO("加入购物车（同商品则数量累加）"))
-	secured.PATCH("/cart/items/:id", d.TODO.TODO("修改购物车数量"))
-	secured.DELETE("/cart/items/:id", d.TODO.TODO("从购物车删除"))
+	//secured.GET("/cart", d.TODO.TODO("查看购物车"))
+	//secured.POST("/cart/items", d.TODO.TODO("加入购物车（同商品则数量累加）"))
+	//secured.PATCH("/cart/items/:id", d.TODO.TODO("修改购物车数量"))
+	//secured.DELETE("/cart/items/:id", d.TODO.TODO("从购物车删除"))
+	secured.GET("/cart", d.Cart.List)
+	secured.POST("/cart/items", d.Cart.Add)
+	secured.PATCH("/cart/items/:id", d.Cart.Update)
+	secured.DELETE("/cart/items/:id", d.Cart.Delete)
 
 	// —— 订单 ——
 	secured.POST("/orders/preview", d.TODO.TODO("结算预览：算总价、校验库存，但不落库"))
