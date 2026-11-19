@@ -81,7 +81,10 @@ func (f *fakeCartRepo) Delete(_ context.Context, userID, id uint64) error {
 }
 
 type fakeCartProductRepo struct {
-	items map[uint64]*model.Product
+	items            map[uint64]*model.Product
+	getByIDCalls     int
+	listByIDsCalls   int
+	lastListByIDsArg []uint64
 }
 
 func newFakeCartProductRepo() *fakeCartProductRepo {
@@ -110,12 +113,26 @@ func newFakeCartProductRepo() *fakeCartProductRepo {
 }
 
 func (f *fakeCartProductRepo) GetByID(_ context.Context, id uint64) (*model.Product, error) {
+	f.getByIDCalls++
 	p, ok := f.items[id]
 	if !ok {
 		return nil, repository.ErrNotFound
 	}
 	cp := *p
 	return &cp, nil
+}
+
+func (f *fakeCartProductRepo) ListByIDs(_ context.Context, ids []uint64) ([]model.Product, error) {
+	f.listByIDsCalls++
+	f.lastListByIDsArg = append([]uint64(nil), ids...)
+
+	products := make([]model.Product, 0, len(ids))
+	for _, id := range ids {
+		if product, ok := f.items[id]; ok {
+			products = append(products, *product)
+		}
+	}
+	return products, nil
 }
 
 func TestCartList_空购物车返回空数组和零合计(t *testing.T) {
@@ -249,7 +266,8 @@ func TestCartDelete_删除后再次删除返回购物车条目不存在(t *testi
 }
 
 func TestCartList_计算小计和总价(t *testing.T) {
-	svc := NewCartService(newFakeCartRepo(), newFakeCartProductRepo())
+	productRepo := newFakeCartProductRepo()
+	svc := NewCartService(newFakeCartRepo(), productRepo)
 	ctx := context.Background()
 
 	_, err := svc.Add(ctx, 1, dto.AddCartItemReq{ProductID: 1, Quantity: 3})
@@ -272,5 +290,14 @@ func TestCartList_计算小计和总价(t *testing.T) {
 	}
 	if cart.TotalCents != money.Money(9900*3) {
 		t.Fatalf("总价错误，实际 %d", cart.TotalCents)
+	}
+	if productRepo.listByIDsCalls != 1 {
+		t.Fatalf("商品应该批量查询 1 次，实际 %d 次", productRepo.listByIDsCalls)
+	}
+	if productRepo.getByIDCalls != 1 {
+		t.Fatalf("GetByID 应该只在加购校验时调用 1 次，实际 %d 次", productRepo.getByIDCalls)
+	}
+	if len(productRepo.lastListByIDsArg) != 1 || productRepo.lastListByIDsArg[0] != 1 {
+		t.Fatalf("批量查询参数错误，实际 %v", productRepo.lastListByIDsArg)
 	}
 }

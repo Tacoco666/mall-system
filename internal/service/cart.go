@@ -8,7 +8,6 @@ import (
 	"mall-backend/internal/model"
 	"mall-backend/internal/repository"
 	"mall-backend/pkg/errcode"
-	//"mall-backend/pkg/money"
 )
 
 type CartRepo interface {
@@ -22,6 +21,7 @@ type CartRepo interface {
 
 type CartProductRepo interface {
 	GetByID(ctx context.Context, id uint64) (*model.Product, error)
+	ListByIDs(ctx context.Context, ids []uint64) ([]model.Product, error)
 }
 
 type CartService struct {
@@ -50,13 +50,25 @@ func (s *CartService) List(ctx context.Context, userID uint64) (*dto.CartResp, e
 		Items: []dto.CartItemResp{},
 	}
 
+	productIDs := make([]uint64, 0, len(items))
 	for _, item := range items {
-		product, err := s.productRepo.GetByID(ctx, item.ProductID)
-		if err != nil {
-			if errors.Is(err, repository.ErrNotFound) {
-				continue
-			}
-			return nil, err
+		productIDs = append(productIDs, item.ProductID)
+	}
+
+	products, err := s.productRepo.ListByIDs(ctx, productIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	productByID := make(map[uint64]model.Product, len(products))
+	for _, product := range products {
+		productByID[product.ID] = product
+	}
+
+	for _, item := range items {
+		product, ok := productByID[item.ProductID]
+		if !ok {
+			continue
 		}
 
 		subtotal := product.PriceCents.Mul(item.Quantity)
