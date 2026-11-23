@@ -26,6 +26,7 @@ func newTestRouter() http.Handler {
 		User:     handler.NewUserHandler(service.NewUserService(nil, cfg.JWTSecret, cfg.JWTExpire)),
 		Product:  handler.NewProductHandler(service.NewProductService(nil, nil)),
 		Cart:     handler.NewCartHandler(service.NewCartService(nil, nil)),
+		Order:    handler.NewOrderHandler(service.NewOrderService(nil, nil)),
 		TODO:     &handler.TODOHandler{},
 	})
 }
@@ -89,5 +90,52 @@ func Test每个响应都带requestID(t *testing.T) {
 
 	if w.Header().Get("X-Request-ID") == "" {
 		t.Error("响应头缺少 X-Request-ID，线上排障会很难受")
+	}
+}
+
+func Test订单接口未登录统一返回401(t *testing.T) {
+	tests := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+	}{
+		{name: "订单预览", method: http.MethodPost, path: "/api/v1/orders/preview", body: `{}`},
+		{name: "创建订单", method: http.MethodPost, path: "/api/v1/orders", body: `{}`},
+		{name: "订单列表", method: http.MethodGet, path: "/api/v1/orders"},
+		{name: "订单详情", method: http.MethodGet, path: "/api/v1/orders/test-order-no"},
+		{name: "取消订单", method: http.MethodPost, path: "/api/v1/orders/test-order-no/cancel"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var body *strings.Reader
+			body = strings.NewReader(tt.body)
+			req := httptest.NewRequest(tt.method, tt.path, body)
+			if tt.body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+
+			w := httptest.NewRecorder()
+			newTestRouter().ServeHTTP(w, req)
+
+			if w.Code != http.StatusUnauthorized {
+				t.Fatalf("未登录请求期望 HTTP 401，实际 %d，响应：%s", w.Code, w.Body.String())
+			}
+
+			var resp struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("响应不是合法 JSON: %v", err)
+			}
+			if resp.Code != 10002 {
+				t.Errorf("未登录请求期望业务码 10002，实际 %d", resp.Code)
+			}
+			if resp.Message == "" {
+				t.Error("未登录响应应该包含提示信息")
+			}
+		})
 	}
 }
