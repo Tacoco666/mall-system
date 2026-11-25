@@ -20,6 +20,7 @@ type Deps struct {
 	User     *handler.UserHandler
 	Product  *handler.ProductHandler
 	Cart     *handler.CartHandler
+	Order    *handler.OrderHandler
 	TODO     *handler.TODOHandler
 }
 
@@ -99,12 +100,17 @@ func New(d Deps) *gin.Engine {
 	secured.DELETE("/cart/items/:id", d.Cart.Delete)
 
 	// —— 订单 ——
-	secured.POST("/orders/preview", d.TODO.TODO("结算预览：算总价、校验库存，但不落库"))
-	secured.POST("/orders", d.TODO.TODO("提交订单：事务内扣库存 + 建单 + 清购物车"))
-	secured.GET("/orders", d.TODO.TODO("我的订单列表"))
-	secured.GET("/orders/:id", d.TODO.TODO("订单详情（必须校验归属）"))
-	secured.POST("/orders/:id/cancel", d.TODO.TODO("取消订单：状态机校验 + 回滚库存"))
+	//secured.POST("/orders/preview", d.TODO.TODO("结算预览：算总价、校验库存，但不落库"))
+	//secured.POST("/orders", d.TODO.TODO("提交订单：事务内扣库存 + 建单 + 清购物车"))
+	//secured.GET("/orders", d.TODO.TODO("我的订单列表"))
+	//secured.GET("/orders/:id", d.TODO.TODO("订单详情（必须校验归属）"))
+	//secured.POST("/orders/:id/cancel", d.TODO.TODO("取消订单：状态机校验 + 回滚库存"))
 
+	secured.POST("/orders/preview", d.Order.Preview)
+	secured.POST("/orders", d.Order.Create)
+	secured.GET("/orders", d.Order.List)
+	secured.GET("/orders/:id", d.Order.Get)
+	secured.POST("/orders/:id/cancel", d.Order.Cancel)
 	// ==================== 支付回调 ====================
 	// 注意它**不需要登录**——调用方是支付平台，不是用户。
 	// 它的身份验证靠的是「验签」，不是 token。

@@ -75,6 +75,9 @@ func main() {
 	userSvc := service.NewUserService(userRepo, cfg.JWTSecret, cfg.JWTExpire)
 	userHandler := handler.NewUserHandler(userSvc)
 
+	orderRepo := repository.NewOrderRepo(gdb)
+	orderSvc := service.NewOrderService(orderRepo, productRepo)
+	orderHandler := handler.NewOrderHandler(orderSvc)
 	// ---------- 4. 路由 ----------
 	r := router.New(router.Deps{
 		Config:   cfg,
@@ -82,6 +85,7 @@ func main() {
 		User:     userHandler,
 		Product:  productHandler,
 		Cart:     cartHandler,
+		Order:    orderHandler,
 		TODO:     &handler.TODOHandler{},
 	})
 
