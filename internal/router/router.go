@@ -100,26 +100,23 @@ func New(d Deps) *gin.Engine {
 	secured.DELETE("/cart/items/:id", d.Cart.Delete)
 
 	// —— 订单 ——
-	//secured.POST("/orders/preview", d.TODO.TODO("结算预览：算总价、校验库存，但不落库"))
-	//secured.POST("/orders", d.TODO.TODO("提交订单：事务内扣库存 + 建单 + 清购物车"))
-	//secured.GET("/orders", d.TODO.TODO("我的订单列表"))
-	//secured.GET("/orders/:id", d.TODO.TODO("订单详情（必须校验归属）"))
-	//secured.POST("/orders/:id/cancel", d.TODO.TODO("取消订单：状态机校验 + 回滚库存"))
-
 	secured.POST("/orders/preview", d.Order.Preview)
 	secured.POST("/orders", d.Order.Create)
 	secured.GET("/orders", d.Order.List)
 	secured.GET("/orders/:id", d.Order.Get)
 	secured.POST("/orders/:id/cancel", d.Order.Cancel)
+	secured.POST("/orders/:id/confirm", d.Order.Confirm)
+
 	// ==================== 支付回调 ====================
 	// 注意它**不需要登录**——调用方是支付平台，不是用户。
 	// 它的身份验证靠的是「验签」，不是 token。
-	v1.POST("/payments/mock/notify", d.TODO.TODO("支付回调：验签 + 幂等 + 改订单状态"))
+	v1.POST("/payments/mock/notify", d.Order.MockNotify)
 
 	// ==================== 后台 ====================
 	admin := v1.Group("/admin", middleware.AuthRequired(d.Config.JWTSecret), middleware.AdminRequired())
 	{
-		admin.GET("/orders", d.TODO.TODO("后台订单列表（需要管理员身份）"))
+		admin.GET("/orders", d.Order.AdminList)
+		admin.POST("/orders/:id/ship", d.Order.Ship)
 		admin.POST("/products/:id/status", d.TODO.TODO("商品上下架"))
 	}
 

@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"errors"
+	"sort"
 	"testing"
+	"time"
 
 	"mall-backend/internal/dto"
 	"mall-backend/internal/model"
@@ -50,8 +52,10 @@ func (s orderFakeState) clone() orderFakeState {
 }
 
 type fakeOrderRepo struct {
-	state           orderFakeState
-	failCreateItems bool
+	state                orderFakeState
+	failCreateItems      bool
+	failRestoreProductID uint64
+	afterExpiredScan     func()
 }
 
 func newFakeOrderRepo() *fakeOrderRepo {
@@ -65,14 +69,36 @@ func (f *fakeOrderRepo) Transaction(
 	// 在副本上执行事务；回调报错时不提交副本，模拟数据库回滚。
 	txState := f.state.clone()
 	tx := &fakeOrderTx{
-		state:           &txState,
-		failCreateItems: f.failCreateItems,
+		state:                &txState,
+		failCreateItems:      f.failCreateItems,
+		failRestoreProductID: f.failRestoreProductID,
 	}
 	if err := fn(tx); err != nil {
 		return err
 	}
 	f.state = txState
 	return nil
+}
+
+func (f *fakeOrderRepo) ListExpiredOrderIDs(ctx context.Context, limit int) ([]uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	ids := make([]uint64, 0)
+	for _, order := range f.state.orders {
+		if order.Status == model.OrderStatusPending && order.PayDeadline.Before(now) {
+			ids = append(ids, order.ID)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	if len(ids) > limit {
+		ids = ids[:limit]
+	}
+	if f.afterExpiredScan != nil {
+		f.afterExpiredScan()
+	}
+	return ids, nil
 }
 
 func (f *fakeOrderRepo) GetByOrderNoAndUserID(
@@ -114,9 +140,77 @@ func (f *fakeOrderRepo) ListByUserID(
 	return orders[start:end], total, nil
 }
 
+func (f *fakeOrderRepo) ListForAdmin(context.Context, *int8, int, int) ([]model.Order, map[uint64]string, int64, error) {
+	panic("unexpected admin list query")
+}
+
+func (f *fakeOrderRepo) TransitionByOrderNo(_ context.Context, orderNo string, from, to int8) (bool, error) {
+	order, ok := f.state.orders[orderNo]
+	if !ok || order.Status != from {
+		return false, nil
+	}
+	order.Status = to
+	f.state.orders[orderNo] = order
+	return true, nil
+}
+
+func (f *fakeOrderRepo) TransitionByOrderNoAndUserID(ctx context.Context, orderNo string, userID uint64, from, to int8) (bool, error) {
+	order, ok := f.state.orders[orderNo]
+	if !ok || order.UserID != userID {
+		return false, repository.ErrNotFound
+	}
+	return f.TransitionByOrderNo(ctx, orderNo, from, to)
+}
+
+func TestOrderShipAndConfirm(t *testing.T) {
+	const orderNo = "test-order"
+	const owner = 7
+	ctx := context.Background()
+	svc, repo, _ := newTestOrderService()
+	order := model.Order{OrderNo: orderNo, UserID: owner, Status: model.OrderStatusPending}
+	repo.state.orders[orderNo] = order
+
+	if _, err := svc.Ship(ctx, orderNo); !errors.Is(err, errcode.ErrOrderStatus) {
+		t.Fatalf("ship unpaid order: got %v, want ErrOrderStatus", err)
+	}
+	if _, err := svc.Ship(ctx, "missing"); !errors.Is(err, errcode.ErrOrderStatus) {
+		t.Fatalf("ship missing order: got %v, want ErrOrderStatus", err)
+	}
+
+	order.Status = model.OrderStatusPaid
+	repo.state.orders[orderNo] = order
+	if _, err := svc.Confirm(ctx, owner, orderNo); !errors.Is(err, errcode.ErrOrderStatus) {
+		t.Fatalf("confirm unshipped order: got %v, want ErrOrderStatus", err)
+	}
+	shipped, err := svc.Ship(ctx, orderNo)
+	if err != nil || shipped.OrderNo != orderNo || shipped.Status != model.OrderStatusShipped {
+		t.Fatalf("ship paid order: got %+v, error %v", shipped, err)
+	}
+	if _, err := svc.Ship(ctx, orderNo); !errors.Is(err, errcode.ErrOrderStatus) {
+		t.Fatalf("ship same order twice: got %v, want ErrOrderStatus", err)
+	}
+	if _, err := svc.Confirm(ctx, owner+1, orderNo); !errors.Is(err, errcode.ErrOrderNotFound) {
+		t.Fatalf("confirm another user's order: got %v, want ErrOrderNotFound", err)
+	}
+	if _, err := svc.Confirm(ctx, owner, "missing"); !errors.Is(err, errcode.ErrOrderNotFound) {
+		t.Fatalf("confirm missing order: got %v, want ErrOrderNotFound", err)
+	}
+	completed, err := svc.Confirm(ctx, owner, orderNo)
+	if err != nil || completed.OrderNo != orderNo || completed.Status != model.OrderStatusCompleted {
+		t.Fatalf("confirm shipped order: got %+v, error %v", completed, err)
+	}
+	if _, err := svc.Confirm(ctx, owner, orderNo); !errors.Is(err, errcode.ErrOrderStatus) {
+		t.Fatalf("confirm same order twice: got %v, want ErrOrderStatus", err)
+	}
+	if got := repo.state.orders[orderNo].Status; got != model.OrderStatusCompleted {
+		t.Fatalf("stored status: got %d, want %d", got, model.OrderStatusCompleted)
+	}
+}
+
 type fakeOrderTx struct {
-	state           *orderFakeState
-	failCreateItems bool
+	state                *orderFakeState
+	failCreateItems      bool
+	failRestoreProductID uint64
 }
 
 func (f *fakeOrderTx) ProductsForUpdate(
@@ -215,18 +309,60 @@ func (f *fakeOrderTx) TransitionOrderStatus(
 	return false, nil
 }
 
-func (f *fakeOrderTx) RestoreStock(
+func (f *fakeOrderTx) CancelExpiredOrder(
+	_ context.Context,
+	orderID uint64,
+) ([]model.OrderItem, bool, error) {
+	for orderNo, order := range f.state.orders {
+		if order.ID != orderID ||
+			order.Status != model.OrderStatusPending ||
+			!order.PayDeadline.Before(time.Now()) {
+			continue
+		}
+		order.Status = model.OrderStatusCancelled
+		f.state.orders[orderNo] = order
+		return append([]model.OrderItem(nil), order.Items...), true, nil
+	}
+	return nil, false, nil
+}
+
+func (f *fakeOrderTx) RestoreStockAndReduceSales(
 	_ context.Context,
 	productID uint64,
 	quantity int,
 ) error {
+	if productID == f.failRestoreProductID {
+		return errors.New("simulated stock restoration failure")
+	}
 	product, ok := f.state.products[productID]
 	if !ok {
 		return repository.ErrNotFound
 	}
 	product.Stock += quantity
+	product.Sales -= quantity
+	if product.Sales < 0 {
+		product.Sales = 0
+	}
 	f.state.products[productID] = product
 	return nil
+}
+func (f *fakeOrderTx) PaymentOrderForUpdate(_ context.Context, orderNo string) (*model.Order, error) {
+	order, ok := f.state.orders[orderNo]
+	if !ok {
+		return nil, repository.ErrNotFound
+	}
+	return &order, nil
+}
+
+func (f *fakeOrderTx) MarkPaid(_ context.Context, orderNo string, paidAt time.Time) (bool, error) {
+	order, ok := f.state.orders[orderNo]
+	if !ok || order.Status != model.OrderStatusPending {
+		return false, nil
+	}
+	order.Status = model.OrderStatusPaid
+	order.PaidAt = &paidAt
+	f.state.orders[orderNo] = order
+	return true, nil
 }
 
 func findOrderNoByID(orders map[string]model.Order, id uint64) string {
@@ -292,7 +428,7 @@ func newTestOrderService() (*OrderService, *fakeOrderRepo, *fakeOrderProductRepo
 	for id, product := range productRepo.products {
 		orderRepo.state.products[id] = product
 	}
-	return NewOrderService(orderRepo, productRepo), orderRepo, productRepo
+	return NewOrderService(orderRepo, productRepo, 30*time.Minute, "test-pay-secret"), orderRepo, productRepo
 }
 
 func TestOrderPreview_成功计算总价且不修改库存(t *testing.T) {
@@ -546,5 +682,138 @@ func TestOrderCancel_已支付订单不能取消(t *testing.T) {
 	}
 	if orderRepo.state.products[1].Stock != 10 {
 		t.Fatal("不允许取消的订单不能恢复库存")
+	}
+}
+
+func TestCloseExpiredOrders_过期待支付订单关单并恢复库存销量(t *testing.T) {
+	svc, repo, _ := newTestOrderService()
+	orderNo := "expired-order"
+	product := repo.state.products[1]
+	product.Stock = 8
+	product.Sales = 5
+	repo.state.products[1] = product
+	repo.state.orders[orderNo] = model.Order{
+		ID:          1,
+		OrderNo:     orderNo,
+		UserID:      7,
+		Status:      model.OrderStatusPending,
+		PayDeadline: time.Now().Add(-time.Minute),
+		Items:       []model.OrderItem{{ProductID: 1, Quantity: 2}},
+	}
+
+	closed, err := svc.CloseExpiredOrders(context.Background())
+	if err != nil || closed != 1 {
+		t.Fatalf("close expired order: closed=%d, err=%v", closed, err)
+	}
+	if got := repo.state.orders[orderNo].Status; got != model.OrderStatusCancelled {
+		t.Fatalf("order status: got %d, want %d", got, model.OrderStatusCancelled)
+	}
+	product = repo.state.products[1]
+	if product.Stock != 10 || product.Sales != 3 {
+		t.Fatalf("restored stock/sales: stock=%d sales=%d, want 10/3", product.Stock, product.Sales)
+	}
+}
+
+func TestCloseExpiredOrders_只处理过期且仍待支付的订单(t *testing.T) {
+	svc, repo, _ := newTestOrderService()
+	past := time.Now().Add(-time.Minute)
+	future := time.Now().Add(time.Minute)
+	repo.state.orders["expired"] = model.Order{
+		ID: 1, OrderNo: "expired", Status: model.OrderStatusPending,
+		PayDeadline: past,
+	}
+	repo.state.orders["not-expired"] = model.Order{
+		ID: 2, OrderNo: "not-expired", Status: model.OrderStatusPending,
+		PayDeadline: future,
+	}
+	repo.state.orders["already-paid"] = model.Order{
+		ID: 3, OrderNo: "already-paid", Status: model.OrderStatusPaid,
+		PayDeadline: past,
+	}
+
+	closed, err := svc.CloseExpiredOrders(context.Background())
+	if err != nil || closed != 1 {
+		t.Fatalf("close batch: closed=%d, err=%v", closed, err)
+	}
+	if repo.state.orders["not-expired"].Status != model.OrderStatusPending ||
+		repo.state.orders["already-paid"].Status != model.OrderStatusPaid {
+		t.Fatal("non-expired or paid order was changed")
+	}
+}
+
+func TestCloseExpiredOrders_扫描后已支付的订单不会被关单(t *testing.T) {
+	svc, repo, _ := newTestOrderService()
+	product := repo.state.products[1]
+	product.Stock, product.Sales = 8, 2
+	repo.state.products[1] = product
+	repo.state.orders["paid-after-scan"] = model.Order{
+		ID: 1, OrderNo: "paid-after-scan", Status: model.OrderStatusPending,
+		PayDeadline: time.Now().Add(-time.Minute),
+		Items:       []model.OrderItem{{ProductID: 1, Quantity: 2}},
+	}
+	repo.afterExpiredScan = func() {
+		order := repo.state.orders["paid-after-scan"]
+		order.Status = model.OrderStatusPaid
+		repo.state.orders[order.OrderNo] = order
+	}
+
+	closed, err := svc.CloseExpiredOrders(context.Background())
+	if err != nil || closed != 0 {
+		t.Fatalf("paid order should be skipped: closed=%d err=%v", closed, err)
+	}
+	if repo.state.orders["paid-after-scan"].Status != model.OrderStatusPaid {
+		t.Fatal("paid status must not be overwritten")
+	}
+	if got := repo.state.products[1]; got.Stock != 8 || got.Sales != 2 {
+		t.Fatalf("paid order inventory must not be restored: stock=%d sales=%d", got.Stock, got.Sales)
+	}
+}
+
+func TestCloseExpiredOrders_重复扫描不会重复恢复(t *testing.T) {
+	svc, repo, _ := newTestOrderService()
+	product := repo.state.products[1]
+	product.Stock, product.Sales = 8, 2
+	repo.state.products[1] = product
+	repo.state.orders["once"] = model.Order{
+		ID: 1, OrderNo: "once", Status: model.OrderStatusPending,
+		PayDeadline: time.Now().Add(-time.Minute),
+		Items:       []model.OrderItem{{ProductID: 1, Quantity: 2}},
+	}
+
+	for i := 0; i < 2; i++ {
+		if _, err := svc.CloseExpiredOrders(context.Background()); err != nil {
+			t.Fatalf("scan %d: %v", i+1, err)
+		}
+	}
+	product = repo.state.products[1]
+	if product.Stock != 10 || product.Sales != 0 {
+		t.Fatalf("stock/sales changed more than once: stock=%d sales=%d", product.Stock, product.Sales)
+	}
+}
+
+func TestCloseExpiredOrders_库存恢复失败时整单回滚(t *testing.T) {
+	svc, repo, _ := newTestOrderService()
+	first := repo.state.products[1]
+	first.Stock, first.Sales = 8, 5
+	repo.state.products[1] = first
+	repo.state.orders["rollback"] = model.Order{
+		ID: 1, OrderNo: "rollback", Status: model.OrderStatusPending,
+		PayDeadline: time.Now().Add(-time.Minute),
+		Items: []model.OrderItem{
+			{ProductID: 1, Quantity: 2},
+			{ProductID: 2, Quantity: 1},
+		},
+	}
+	repo.failRestoreProductID = 2
+
+	closed, err := svc.CloseExpiredOrders(context.Background())
+	if err == nil || closed != 0 {
+		t.Fatalf("expected transaction failure, closed=%d err=%v", closed, err)
+	}
+	if repo.state.orders["rollback"].Status != model.OrderStatusPending {
+		t.Fatal("order status should roll back")
+	}
+	if got := repo.state.products[1]; got.Stock != 8 || got.Sales != 5 {
+		t.Fatalf("first product update should roll back: %+v", got)
 	}
 }

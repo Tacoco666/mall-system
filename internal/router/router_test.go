@@ -1,23 +1,36 @@
 package router
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"mall-backend/internal/config"
+	"mall-backend/internal/dto"
 	"mall-backend/internal/handler"
+	"mall-backend/internal/model"
+	"mall-backend/internal/repository"
 	"mall-backend/internal/service"
+	"mall-backend/pkg/errcode"
+	appjwt "mall-backend/pkg/jwt"
 )
+
+const testJWTSecret = "test-secret"
 
 // 这组测试验证的是「路由 + 中间件 + 响应格式」这条链路，
 // 不需要数据库、不需要启动端口。用法是 httptest，Go 标准库自带。
 //
 // 这类测试的价值：以后你改路由、加中间件，跑一下就知道有没有把老接口搞坏。
 func newTestRouter() http.Handler {
-	cfg := &config.Config{Env: "test", JWTSecret: "test-secret"}
+	return newTestRouterWithOrderRepo(nil)
+}
+
+func newTestRouterWithOrderRepo(repo service.OrderRepository) http.Handler {
+	cfg := &config.Config{Env: "test", JWTSecret: testJWTSecret}
 	return New(Deps{
 		Config: cfg,
 		// 分类 handler 依赖 service，service 依赖 repo。
@@ -26,7 +39,7 @@ func newTestRouter() http.Handler {
 		User:     handler.NewUserHandler(service.NewUserService(nil, cfg.JWTSecret, cfg.JWTExpire)),
 		Product:  handler.NewProductHandler(service.NewProductService(nil, nil)),
 		Cart:     handler.NewCartHandler(service.NewCartService(nil, nil)),
-		Order:    handler.NewOrderHandler(service.NewOrderService(nil, nil)),
+		Order:    handler.NewOrderHandler(service.NewOrderService(repo, nil, 30*time.Minute, "test-pay-secret")),
 		TODO:     &handler.TODOHandler{},
 	})
 }
@@ -47,26 +60,171 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
-func Test未实现的接口返回501并说明功能(t *testing.T) {
+func TestAdminOrderListRejectsInvalidRequests(t *testing.T) {
+	tests := []struct {
+		name, role, query string
+		status, code      int
+	}{
+		{"no token", "", "", http.StatusUnauthorized, errcode.ErrUnauthorized.Code},
+		{"ordinary user", model.RoleUser, "", http.StatusForbidden, errcode.ErrForbidden.Code},
+		{"invalid status", model.RoleAdmin, "?status=99", http.StatusBadRequest, errcode.ErrInvalidParam.Code},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := requestAdminOrderList(t, newTestRouter(), tt.role, tt.query)
+			var resp struct {
+				Code int `json:"code"`
+			}
+			if w.Code != tt.status || json.Unmarshal(w.Body.Bytes(), &resp) != nil || resp.Code != tt.code {
+				t.Fatalf("want HTTP %d, code %d; got HTTP %d: %s", tt.status, tt.code, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+type adminOrderListRepo struct {
+	service.OrderRepository
+	list func(*int8, int, int) ([]model.Order, map[uint64]string, int64, error)
+}
+
+func (r adminOrderListRepo) ListForAdmin(_ context.Context, status *int8, page, size int) ([]model.Order, map[uint64]string, int64, error) {
+	return r.list(status, page, size)
+}
+
+func TestAdminOrderListWithStatusAndPagination(t *testing.T) {
+	repo := adminOrderListRepo{list: func(status *int8, page, size int) ([]model.Order, map[uint64]string, int64, error) {
+		if status == nil || *status != model.OrderStatusPaid || page != 2 || size != 100 {
+			t.Fatalf("unexpected filters: status=%v page=%d size=%d", status, page, size)
+		}
+		return []model.Order{{
+			OrderNo:    "test-order",
+			UserID:     7,
+			TotalCents: 105600,
+			Status:     model.OrderStatusPaid,
+			Items:      []model.OrderItem{{ProductName: "snapshot", CoverURL: "/lamp.jpg", Quantity: 2}},
+		}}, map[uint64]string{7: "13800138001"}, 101, nil
+	}}
+	w := requestAdminOrderList(t, newTestRouterWithOrderRepo(repo), model.RoleAdmin, "?status=20&page=2&page_size=999")
+	resp := decodeAdminOrderList(t, w)
+	if resp.Total != 101 || len(resp.List) != 1 {
+		t.Fatalf("unexpected list: %+v", resp)
+	}
+	order := resp.List[0]
+	wantItem := dto.AdminOrderProductResp{ProductName: "snapshot", CoverURL: "/lamp.jpg", Quantity: 2}
+	if order.OrderNo != "test-order" || order.UserID != 7 || order.Phone != "13800138001" ||
+		order.Status != model.OrderStatusPaid || order.TotalCents != 105600 ||
+		len(order.Items) != 1 || order.Items[0] != wantItem {
+		t.Fatalf("unexpected order: %+v", order)
+	}
+}
+
+func TestAdminOrderListEmptyWithoutStatus(t *testing.T) {
+	repo := adminOrderListRepo{list: func(status *int8, page, size int) ([]model.Order, map[uint64]string, int64, error) {
+		if status != nil || page != 1 || size != 10 {
+			t.Fatalf("unexpected defaults: status=%v page=%d size=%d", status, page, size)
+		}
+		return nil, nil, 0, nil
+	}}
+	w := requestAdminOrderList(t, newTestRouterWithOrderRepo(repo), model.RoleAdmin, "")
+	resp := decodeAdminOrderList(t, w)
+	if resp.List == nil || len(resp.List) != 0 || resp.Total != 0 {
+		t.Fatalf("want an empty JSON array and zero total: %s", w.Body.String())
+	}
+}
+
+func requestAdminOrderList(t *testing.T, router http.Handler, role, query string) *httptest.ResponseRecorder {
+	t.Helper()
+	return requestWithRole(t, router, http.MethodGet, "/api/v1/admin/orders"+query, role)
+}
+
+func requestWithRole(t *testing.T, router http.Handler, method, path, role string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, nil)
+	if role != "" {
+		token, err := appjwt.Sign(7, role, testJWTSecret, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	w := httptest.NewRecorder()
-	newTestRouter().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/payments/mock/notify", nil))
+	router.ServeHTTP(w, req)
+	return w
+}
 
-	if w.Code != http.StatusNotImplemented {
-		t.Fatalf("期望 501，实际 %d", w.Code)
+func decodeAdminOrderList(t *testing.T, w *httptest.ResponseRecorder) dto.AdminOrderListResp {
+	t.Helper()
+	var resp struct {
+		Code int                    `json:"code"`
+		Data dto.AdminOrderListResp `json:"data"`
 	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &resp) != nil || resp.Code != 0 {
+		t.Fatalf("want HTTP 200, code 0; got HTTP %d: %s", w.Code, w.Body.String())
+	}
+	return resp.Data
+}
 
-	var body struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
+type orderTransitionRepo struct {
+	service.OrderRepository
+}
+
+func (orderTransitionRepo) TransitionByOrderNo(_ context.Context, orderNo string, from, to int8) (bool, error) {
+	return orderNo == "test-order" && from == model.OrderStatusPaid && to == model.OrderStatusShipped, nil
+}
+
+func (orderTransitionRepo) TransitionByOrderNoAndUserID(_ context.Context, orderNo string, userID uint64, from, to int8) (bool, error) {
+	if userID != 7 || orderNo != "test-order" {
+		return false, repository.ErrNotFound
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-		t.Fatalf("响应不是合法 JSON: %v", err)
+	return from == model.OrderStatusShipped && to == model.OrderStatusCompleted, nil
+}
+
+func TestOrderTransitionRoutes(t *testing.T) {
+	const shipPath = "/api/v1/admin/orders/test-order/ship"
+	const confirmPath = "/api/v1/orders/test-order/confirm"
+	tests := []struct {
+		name, path, role string
+		httpStatus, code int
+		orderStatus      int8
+	}{
+		{"anonymous ship", shipPath, "", http.StatusUnauthorized, errcode.ErrUnauthorized.Code, 0},
+		{"user cannot ship", shipPath, model.RoleUser, http.StatusForbidden, errcode.ErrForbidden.Code, 0},
+		{"admin can ship", shipPath, model.RoleAdmin, http.StatusOK, 0, model.OrderStatusShipped},
+		{"anonymous confirm", confirmPath, "", http.StatusUnauthorized, errcode.ErrUnauthorized.Code, 0},
+		{"owner can confirm", confirmPath, model.RoleUser, http.StatusOK, 0, model.OrderStatusCompleted},
+		{"missing or not owned", "/api/v1/orders/other-order/confirm", model.RoleUser, http.StatusNotFound, errcode.ErrOrderNotFound.Code, 0},
 	}
-	if body.Code != 50001 {
-		t.Errorf("期望业务码 50001，实际 %d", body.Code)
+	router := newTestRouterWithOrderRepo(orderTransitionRepo{})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := requestWithRole(t, router, http.MethodPost, tt.path, tt.role)
+			var resp struct {
+				Code int                 `json:"code"`
+				Data dto.OrderStatusResp `json:"data"`
+			}
+			if w.Code != tt.httpStatus || json.Unmarshal(w.Body.Bytes(), &resp) != nil || resp.Code != tt.code {
+				t.Fatalf("want HTTP %d, code %d; got HTTP %d: %s", tt.httpStatus, tt.code, w.Code, w.Body.String())
+			}
+			if tt.code == 0 && (resp.Data.OrderNo != "test-order" || resp.Data.Status != tt.orderStatus) {
+				t.Fatalf("unexpected order response: %+v", resp.Data)
+			}
+		})
 	}
-	if !strings.Contains(body.Message, "支付回调") {
-		t.Errorf("提示里应该写明接口功能，实际是: %s", body.Message)
+}
+
+func TestMockNotifyRejectsInvalidSignatureWithoutJWT(t *testing.T) {
+	body := `{"order_no":"test-order","amount_cents":105600,"paid_at":"2026-11-25T20:48:32+08:00","nonce":"test-nonce","sign":"wrong"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/payments/mock/notify", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	newTestRouter().ServeHTTP(w, req)
+
+	var resp struct {
+		Code int `json:"code"`
+	}
+	if w.Code != http.StatusBadRequest || json.Unmarshal(w.Body.Bytes(), &resp) != nil || resp.Code != 50004 {
+		t.Fatalf("期望 HTTP 400、业务码 50004，实际 HTTP %d，响应：%s", w.Code, w.Body.String())
 	}
 }
 

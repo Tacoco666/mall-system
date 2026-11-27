@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -29,7 +30,10 @@ type OrderTx interface {
 
 	OrderForUpdate(ctx context.Context, orderNo string, userID uint64) (*model.Order, error)
 	TransitionOrderStatus(ctx context.Context, orderID, userID uint64, from, to int8) (bool, error)
-	RestoreStock(ctx context.Context, productID uint64, quantity int) error
+	CancelExpiredOrder(ctx context.Context, orderID uint64) ([]model.OrderItem, bool, error)
+	RestoreStockAndReduceSales(ctx context.Context, productID uint64, quantity int) error
+	PaymentOrderForUpdate(ctx context.Context, orderNo string) (*model.Order, error)
+	MarkPaid(ctx context.Context, orderNo string, paidAt time.Time) (bool, error)
 }
 
 type orderTx struct {
@@ -42,6 +46,17 @@ func (r *OrderRepo) Transaction(ctx context.Context, fn func(OrderTx) error) err
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return fn(&orderTx{db: tx})
 	})
+}
+
+func (r *OrderRepo) ListExpiredOrderIDs(ctx context.Context, limit int) ([]uint64, error) {
+	var ids []uint64
+	err := r.db.WithContext(ctx).
+		Model(&model.Order{}).
+		Where("status = ? AND pay_deadline < NOW()", model.OrderStatusPending).
+		Order("pay_deadline ASC, id ASC").
+		Limit(limit).
+		Pluck("id", &ids).Error
+	return ids, translate(err)
 }
 
 // GetByOrderNoAndUserID 按订单号和用户 ID 查询订单及明细。
@@ -93,6 +108,60 @@ func (r *OrderRepo) ListByUserID(
 		orders = []model.Order{}
 	}
 	return orders, total, nil
+}
+
+func (r *OrderRepo) ListForAdmin(
+	ctx context.Context,
+	status *int8,
+	page, pageSize int,
+) ([]model.Order, map[uint64]string, int64, error) {
+	db := r.db.WithContext(ctx).Model(&model.Order{})
+	if status != nil {
+		db = db.Where("status = ?", *status)
+	}
+
+	var total int64
+	if err := db.Count(&total).Error; err != nil {
+		return nil, nil, 0, translate(err)
+	}
+	if total == 0 || int64(page-1) > (total-1)/int64(pageSize) {
+		return nil, nil, total, nil
+	}
+
+	var orders []model.Order
+	if err := db.Preload("Items").
+		Order("created_at DESC, id DESC").
+		Offset((page - 1) * pageSize).
+		Limit(pageSize).
+		Find(&orders).Error; err != nil {
+		return nil, nil, 0, translate(err)
+	}
+	if len(orders) == 0 {
+		return orders, nil, total, nil
+	}
+
+	userIDs := make([]uint64, 0, len(orders))
+	seen := make(map[uint64]struct{}, len(orders))
+	for _, order := range orders {
+		if _, ok := seen[order.UserID]; !ok {
+			seen[order.UserID] = struct{}{}
+			userIDs = append(userIDs, order.UserID)
+		}
+	}
+
+	var users []model.User
+	if err := r.db.WithContext(ctx).
+		Select("id", "phone").
+		Where("id IN ?", userIDs).
+		Find(&users).Error; err != nil {
+		return nil, nil, 0, translate(err)
+	}
+
+	phones := make(map[uint64]string, len(users))
+	for _, user := range users {
+		phones[user.ID] = user.Phone
+	}
+	return orders, phones, total, nil
 }
 
 // ProductsForUpdate 查询并锁定商品行。
@@ -208,9 +277,28 @@ func (t *orderTx) TransitionOrderStatus(
 	return result.RowsAffected == 1, nil
 }
 
-// RestoreStock 恢复商品库存。
-// 使用 Unscoped，使已软删除商品的历史订单取消时也能恢复库存。
-func (t *orderTx) RestoreStock(
+// CancelExpiredOrder rechecks eligibility before loading the order's item snapshots.
+func (t *orderTx) CancelExpiredOrder(
+	ctx context.Context,
+	orderID uint64,
+) ([]model.OrderItem, bool, error) {
+	db := t.db.WithContext(ctx)
+	result := db.Model(&model.Order{}).
+		Where("id = ? AND status = ? AND pay_deadline < NOW()", orderID, model.OrderStatusPending).
+		Update("status", model.OrderStatusCancelled)
+	if result.Error != nil || result.RowsAffected == 0 {
+		return nil, false, translate(result.Error)
+	}
+
+	var items []model.OrderItem
+	if err := db.Where("order_id = ?", orderID).Find(&items).Error; err != nil {
+		return nil, false, translate(err)
+	}
+	return items, true, nil
+}
+
+// Unscoped also restores products that were soft-deleted after checkout.
+func (t *orderTx) RestoreStockAndReduceSales(
 	ctx context.Context,
 	productID uint64,
 	quantity int,
@@ -219,7 +307,10 @@ func (t *orderTx) RestoreStock(
 		Unscoped().
 		Model(&model.Product{}).
 		Where("id = ?", productID).
-		Update("stock", gorm.Expr("stock + ?", quantity))
+		Updates(map[string]any{
+			"stock": gorm.Expr("stock + ?", quantity),
+			"sales": gorm.Expr("GREATEST(sales - ?, 0)", quantity),
+		})
 	if result.Error != nil {
 		return translate(result.Error)
 	}
@@ -227,4 +318,51 @@ func (t *orderTx) RestoreStock(
 		return ErrNotFound
 	}
 	return nil
+}
+func (t *orderTx) PaymentOrderForUpdate(ctx context.Context, orderNo string) (*model.Order, error) {
+	var order model.Order
+	err := t.db.WithContext(ctx).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("order_no = ?", orderNo).
+		First(&order).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	return &order, nil
+}
+
+func (t *orderTx) MarkPaid(ctx context.Context, orderNo string, paidAt time.Time) (bool, error) {
+	result := t.db.WithContext(ctx).
+		Model(&model.Order{}).
+		Where("order_no = ? AND status = ?", orderNo, model.OrderStatusPending).
+		Updates(map[string]any{"status": model.OrderStatusPaid, "paid_at": paidAt})
+	if result.Error != nil {
+		return false, translate(result.Error)
+	}
+	return result.RowsAffected == 1, nil
+}
+
+func (r *OrderRepo) TransitionByOrderNo(ctx context.Context, orderNo string, from, to int8) (bool, error) {
+	result := r.db.WithContext(ctx).
+		Model(&model.Order{}).
+		Where("order_no = ? AND status = ?", orderNo, from).
+		Update("status", to)
+	return result.RowsAffected == 1, translate(result.Error)
+}
+
+func (r *OrderRepo) TransitionByOrderNoAndUserID(
+	ctx context.Context, orderNo string, userID uint64, from, to int8,
+) (bool, error) {
+	order := r.db.WithContext(ctx).
+		Model(&model.Order{}).
+		Where("order_no = ? AND user_id = ?", orderNo, userID)
+
+	result := order.Session(&gorm.Session{}).Where("status = ?", from).Update("status", to)
+	if result.Error != nil || result.RowsAffected == 1 {
+		return result.RowsAffected == 1, translate(result.Error)
+	}
+
+	// Distinguish a wrong state from a missing order without looking up another user's order.
+	var owned model.Order
+	return false, translate(order.Select("id").Take(&owned).Error)
 }

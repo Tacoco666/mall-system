@@ -99,3 +99,47 @@ type CancelOrderResp struct {
 	OrderNo string `json:"order_no"`
 	Status  int8   `json:"status"`
 }
+
+// PaymentNotifyReq 是模拟支付回调的 JSON 请求。
+type PaymentNotifyReq struct {
+	OrderNo     string       `json:"order_no" binding:"required"`
+	AmountCents *money.Money `json:"amount_cents" binding:"required"`
+	PaidAt      string       `json:"paid_at" binding:"required"`
+	Nonce       string       `json:"nonce" binding:"required"`
+	Sign        string       `json:"sign"`
+}
+
+// AdminOrderListQuery 是后台订单列表的查询参数。
+type AdminOrderListQuery struct {
+	PageQuery
+	Status *int8 `form:"status" binding:"omitempty,oneof=10 20 30 40 90"`
+}
+
+// AdminOrderProductResp 是后台列表中的下单商品快照。
+type AdminOrderProductResp struct {
+	ProductName string `json:"product_name"`
+	CoverURL    string `json:"cover_url"`
+	Quantity    int    `json:"quantity"`
+}
+
+type AdminOrderListItemResp struct {
+	OrderNo     string                  `json:"order_no"`
+	UserID      uint64                  `json:"user_id"`
+	Phone       string                  `json:"phone"`
+	TotalCents  money.Money             `json:"total_cents"`
+	Status      int8                    `json:"status"`
+	CreatedAt   time.Time               `json:"created_at"`
+	PayDeadline time.Time               `json:"pay_deadline"`
+	Items       []AdminOrderProductResp `json:"items"`
+}
+
+type AdminOrderListResp struct {
+	List  []AdminOrderListItemResp `json:"list"`
+	Total int64                    `json:"total"`
+}
+
+// OrderStatusResp 是支付回调、发货和确认收货的成功响应。
+type OrderStatusResp struct {
+	OrderNo string `json:"order_no"`
+	Status  int8   `json:"status"`
+}
