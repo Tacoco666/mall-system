@@ -23,7 +23,10 @@ type Config struct {
 	// JWTExpire token 有效期
 	JWTExpire time.Duration
 	// AutoMigrate 是否启动时自动建表。仅开发环境为 true。
-	AutoMigrate bool
+	PaySecret          string
+	OrderCloseInterval time.Duration
+	OrderPayTimeout    time.Duration
+	AutoMigrate        bool
 }
 
 // Load 从环境变量读取配置，并做基本校验。
@@ -33,12 +36,15 @@ type Config struct {
 //   - 不加 loc，存进去的时间会差 8 小时（这是最常见的生产事故之一）
 func Load() (*Config, error) {
 	cfg := &Config{
-		Env:       getEnv("APP_ENV", "dev"),
-		HTTPAddr:  getEnv("HTTP_ADDR", ":8080"),
-		DBDSN:     getEnv("DB_DSN", "root:root123456@tcp(127.0.0.1:3306)/mall?charset=utf8mb4&parseTime=True&loc=Local"),
-		RedisAddr: getEnv("REDIS_ADDR", ""),
-		JWTSecret: getEnv("JWT_SECRET", ""),
-		JWTExpire: getEnvDuration("JWT_EXPIRE", 7*24*time.Hour),
+		Env:                getEnv("APP_ENV", "dev"),
+		HTTPAddr:           getEnv("HTTP_ADDR", ":8080"),
+		DBDSN:              getEnv("DB_DSN", "root:root123456@tcp(127.0.0.1:3306)/mall?charset=utf8mb4&parseTime=True&loc=Local"),
+		RedisAddr:          getEnv("REDIS_ADDR", ""),
+		JWTSecret:          getEnv("JWT_SECRET", ""),
+		JWTExpire:          getEnvDuration("JWT_EXPIRE", 7*24*time.Hour),
+		PaySecret:          getEnv("PAY_SECRET", ""),
+		OrderCloseInterval: getEnvDuration("ORDER_CLOSE_INTERVAL", time.Minute),
+		OrderPayTimeout:    getEnvDuration("ORDER_PAY_TIMEOUT", 30*time.Minute),
 	}
 	cfg.AutoMigrate = getEnvBool("AUTO_MIGRATE", cfg.Env != "prod")
 
@@ -48,6 +54,16 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("生产环境必须设置 JWT_SECRET")
 		}
 		cfg.JWTSecret = "dev-only-secret-change-me"
+	}
+	const devPaySecret = "dev-pay-secret"
+	if cfg.Env == "prod" && (cfg.PaySecret == "" || cfg.PaySecret == devPaySecret) {
+		return nil, fmt.Errorf("生产环境必须设置独立的 PAY_SECRET")
+	}
+	if cfg.PaySecret == "" {
+		cfg.PaySecret = devPaySecret
+	}
+	if cfg.OrderCloseInterval <= 0 || cfg.OrderPayTimeout <= 0 {
+		return nil, fmt.Errorf("ORDER_CLOSE_INTERVAL 和 ORDER_PAY_TIMEOUT 必须大于 0")
 	}
 	return cfg, nil
 }

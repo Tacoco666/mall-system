@@ -2,11 +2,15 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,8 +22,12 @@ import (
 
 type OrderRepository interface {
 	Transaction(ctx context.Context, fn func(repository.OrderTx) error) error
+	ListExpiredOrderIDs(ctx context.Context, limit int) ([]uint64, error)
 	GetByOrderNoAndUserID(ctx context.Context, orderNo string, userID uint64) (*model.Order, error)
 	ListByUserID(ctx context.Context, userID uint64, page, pageSize int) ([]model.Order, int64, error)
+	ListForAdmin(ctx context.Context, status *int8, page, pageSize int) ([]model.Order, map[uint64]string, int64, error)
+	TransitionByOrderNo(ctx context.Context, orderNo string, from, to int8) (bool, error)
+	TransitionByOrderNoAndUserID(ctx context.Context, orderNo string, userID uint64, from, to int8) (bool, error)
 }
 
 type OrderProductRepository interface {
@@ -29,13 +37,68 @@ type OrderProductRepository interface {
 type OrderService struct {
 	repo        OrderRepository
 	productRepo OrderProductRepository
+	payTimeout  time.Duration
+	paySecret   string
 }
 
-func NewOrderService(repo OrderRepository, productRepo OrderProductRepository) *OrderService {
+func NewOrderService(repo OrderRepository,
+	productRepo OrderProductRepository,
+	payTimeout time.Duration,
+	paySecret string) *OrderService {
 	return &OrderService{
 		repo:        repo,
 		productRepo: productRepo,
+		payTimeout:  payTimeout,
+		paySecret:   paySecret,
 	}
+}
+func (s *OrderService) MockNotify(ctx context.Context, req dto.PaymentNotifyReq) (*dto.OrderStatusResp, error) {
+	if req.AmountCents == nil {
+		return nil, errcode.ErrInvalidParam
+	}
+	amount := strconv.FormatInt(int64(*req.AmountCents), 10)
+	mac := hmac.New(sha256.New, []byte(s.paySecret))
+	mac.Write([]byte(req.OrderNo + amount + req.PaidAt + req.Nonce))
+	expected := hex.EncodeToString(mac.Sum(nil))
+	if s.paySecret == "" || !hmac.Equal([]byte(req.Sign), []byte(expected)) {
+		return nil, errcode.ErrPaySignInvalid
+	}
+
+	paidAt, err := time.Parse(time.RFC3339, req.PaidAt)
+	if err != nil {
+		return nil, errcode.ErrInvalidParam
+	}
+	err = s.repo.Transaction(ctx, func(tx repository.OrderTx) error {
+		order, err := tx.PaymentOrderForUpdate(ctx, req.OrderNo)
+		if errors.Is(err, repository.ErrNotFound) {
+			return errcode.ErrOrderNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if order.TotalCents != *req.AmountCents {
+			return errcode.ErrPaySignInvalid
+		}
+		switch order.Status {
+		case model.OrderStatusPaid, model.OrderStatusShipped, model.OrderStatusCompleted:
+			return nil // 已处理过支付，不覆盖原来的 paid_at。
+		}
+		if !model.CanTransit(order.Status, model.OrderStatusPaid) {
+			return errcode.ErrOrderStatus
+		}
+		updated, err := tx.MarkPaid(ctx, req.OrderNo, paidAt)
+		if err != nil {
+			return err
+		}
+		if !updated {
+			return errcode.ErrOrderStatus
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &dto.OrderStatusResp{OrderNo: req.OrderNo, Status: model.OrderStatusPaid}, nil
 }
 
 // Preview 只读查询商品并计算金额，不创建订单、不扣库存。
@@ -118,7 +181,7 @@ func (s *OrderService) Create(
 			OrderNo:     orderNo,
 			UserID:      userID,
 			Status:      model.OrderStatusPending,
-			PayDeadline: now.Add(30 * time.Minute),
+			PayDeadline: now.Add(s.payTimeout),
 			Remark:      strings.TrimSpace(req.Remark),
 		}
 
@@ -259,6 +322,40 @@ func (s *OrderService) List(
 	return resp, nil
 }
 
+func (s *OrderService) AdminList(ctx context.Context, q dto.AdminOrderListQuery) (*dto.AdminOrderListResp, error) {
+	q.Normalize()
+	orders, phones, total, err := s.repo.ListForAdmin(ctx, q.Status, q.Page, q.PageSize)
+	if err != nil {
+		return nil, err
+	}
+
+	resp := &dto.AdminOrderListResp{
+		List:  make([]dto.AdminOrderListItemResp, 0, len(orders)),
+		Total: total,
+	}
+	for _, order := range orders {
+		entry := dto.AdminOrderListItemResp{
+			OrderNo:     order.OrderNo,
+			UserID:      order.UserID,
+			Phone:       phones[order.UserID],
+			TotalCents:  order.TotalCents,
+			Status:      order.Status,
+			CreatedAt:   order.CreatedAt,
+			PayDeadline: order.PayDeadline,
+			Items:       make([]dto.AdminOrderProductResp, 0, len(order.Items)),
+		}
+		for _, item := range order.Items {
+			entry.Items = append(entry.Items, dto.AdminOrderProductResp{
+				ProductName: item.ProductName,
+				CoverURL:    item.CoverURL,
+				Quantity:    item.Quantity,
+			})
+		}
+		resp.List = append(resp.List, entry)
+	}
+	return resp, nil
+}
+
 func (s *OrderService) Get(
 	ctx context.Context,
 	userID uint64,
@@ -338,14 +435,7 @@ func (s *OrderService) Cancel(
 			return errcode.ErrOrderStatus
 		}
 
-		// 状态更新和库存恢复在同一事务里；任何一步失败都会整体回滚。
-		for _, item := range order.Items {
-			if err := tx.RestoreStock(ctx, item.ProductID, item.Quantity); err != nil {
-				return err
-			}
-		}
-
-		return nil
+		return restoreOrderInventory(ctx, tx, order.Items)
 	})
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -358,6 +448,57 @@ func (s *OrderService) Cancel(
 		OrderNo: orderNo,
 		Status:  model.OrderStatusCancelled,
 	}, nil
+}
+
+// restoreOrderInventory acquires product locks in the same order as checkout.
+func restoreOrderInventory(ctx context.Context, tx repository.OrderTx, items []model.OrderItem) error {
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].ProductID < items[j].ProductID
+	})
+	for _, item := range items {
+		if err := tx.RestoreStockAndReduceSales(ctx, item.ProductID, item.Quantity); err != nil {
+			return fmt.Errorf("restore product %d: %w", item.ProductID, err)
+		}
+	}
+	return nil
+}
+
+func (s *OrderService) Ship(ctx context.Context, orderNo string) (*dto.OrderStatusResp, error) {
+	const from, to = model.OrderStatusPaid, model.OrderStatusShipped
+	if !model.CanTransit(from, to) {
+		return nil, errcode.ErrOrderStatus
+	}
+
+	updated, err := s.repo.TransitionByOrderNo(ctx, orderNo, from, to)
+	if err != nil {
+		return nil, err
+	}
+	if !updated {
+		return nil, errcode.ErrOrderStatus
+	}
+	return &dto.OrderStatusResp{OrderNo: orderNo, Status: to}, nil
+}
+
+func (s *OrderService) Confirm(ctx context.Context, userID uint64, orderNo string) (*dto.OrderStatusResp, error) {
+	if userID == 0 {
+		return nil, errcode.ErrUnauthorized
+	}
+	const from, to = model.OrderStatusShipped, model.OrderStatusCompleted
+	if !model.CanTransit(from, to) {
+		return nil, errcode.ErrOrderStatus
+	}
+
+	updated, err := s.repo.TransitionByOrderNoAndUserID(ctx, orderNo, userID, from, to)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, errcode.ErrOrderNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !updated {
+		return nil, errcode.ErrOrderStatus
+	}
+	return &dto.OrderStatusResp{OrderNo: orderNo, Status: to}, nil
 }
 
 // orderProductIDs 校验下单商品，并按 ID 排序。

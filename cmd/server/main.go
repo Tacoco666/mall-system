@@ -76,7 +76,12 @@ func main() {
 	userHandler := handler.NewUserHandler(userSvc)
 
 	orderRepo := repository.NewOrderRepo(gdb)
-	orderSvc := service.NewOrderService(orderRepo, productRepo)
+	orderSvc := service.NewOrderService(
+		orderRepo,
+		productRepo,
+		cfg.OrderPayTimeout,
+		cfg.PaySecret,
+	)
 	orderHandler := handler.NewOrderHandler(orderSvc)
 	// ---------- 4. 路由 ----------
 	r := router.New(router.Deps{
@@ -101,6 +106,14 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	orderCloserDone := make(chan struct{})
+	go func() {
+		defer close(orderCloserDone)
+		orderSvc.RunOrderCloser(ctx, cfg.OrderCloseInterval)
+	}()
+
 	go func() {
 		logger.Info("HTTP 服务已启动", "addr", cfg.HTTPAddr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -113,8 +126,6 @@ func main() {
 	// 为什么需要它？因为发布新版本时进程会被 kill。
 	// 如果没有优雅关闭，正在处理的那笔「已扣库存但还没建单」的请求会被拦腰砍断，
 	// 用户钱扣了、订单没生成——这是最典型的资损事故之一。
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	<-ctx.Done()
 
 	logger.Info("收到退出信号，开始优雅关闭（等待在途请求处理完）")
@@ -122,6 +133,12 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("优雅关闭超时，强制退出", "err", err)
+	}
+
+	select {
+	case <-orderCloserDone:
+	case <-shutdownCtx.Done():
+		logger.Warn("Order timeout worker shutdown timed out")
 	}
 
 	if sqlDB, err := gdb.DB(); err == nil {
