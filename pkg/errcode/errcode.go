@@ -37,6 +37,7 @@ func New(code int, message string, httpCode int) *Error {
 //	30xxx    商品 / 库存
 //	40xxx    购物车
 //	50xxx    订单 / 支付
+//	60xxx    优惠券
 //
 // 新增错误时先想清楚属于哪一段，不要随手写 40001。
 var (
@@ -64,6 +65,13 @@ var (
 	ErrOrderStatus    = New(50002, "订单状态不允许该操作", http.StatusConflict)
 	ErrOrderNotYours  = New(50003, "不能操作他人的订单", http.StatusForbidden)
 	ErrPaySignInvalid = New(50004, "支付签名校验失败", http.StatusBadRequest)
+
+	ErrCouponNotFound    = New(60001, "优惠券不存在", http.StatusNotFound)
+	ErrCouponSoldOut     = New(60002, "优惠券已领完", http.StatusConflict)
+	ErrCouponReceived    = New(60003, "已领取过该优惠券", http.StatusConflict)
+	ErrCouponUnavailable = New(60004, "优惠券不可用", http.StatusConflict)
+	ErrCouponThreshold   = New(60005, "未满足优惠券使用门槛", http.StatusBadRequest)
+	ErrCouponInactive    = New(60006, "优惠券已停用或不在有效期", http.StatusConflict)
 )
 
 // From 把任意 error 归一化成 *Error。

@@ -13,6 +13,8 @@ func AllModels() []any {
 		&CartItem{},
 		&Order{},
 		&OrderItem{},
+		&Coupon{},
+		&UserCoupon{},
 	}
 }
 

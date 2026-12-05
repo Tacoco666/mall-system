@@ -83,6 +83,9 @@ func main() {
 		cfg.PaySecret,
 	)
 	orderHandler := handler.NewOrderHandler(orderSvc)
+	couponRepo := repository.NewCouponRepo(gdb)
+	couponSvc := service.NewCouponService(couponRepo)
+	couponHandler := handler.NewCouponHandler(couponSvc)
 	// ---------- 4. 路由 ----------
 	r := router.New(router.Deps{
 		Config:   cfg,
@@ -91,6 +94,7 @@ func main() {
 		Product:  productHandler,
 		Cart:     cartHandler,
 		Order:    orderHandler,
+		Coupon:   couponHandler,
 		TODO:     &handler.TODOHandler{},
 	})
 

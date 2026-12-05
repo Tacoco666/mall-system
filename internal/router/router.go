@@ -21,6 +21,7 @@ type Deps struct {
 	Product  *handler.ProductHandler
 	Cart     *handler.CartHandler
 	Order    *handler.OrderHandler
+	Coupon   *handler.CouponHandler
 	TODO     *handler.TODOHandler
 }
 
@@ -49,20 +50,11 @@ func New(d Deps) *gin.Engine {
 	//   dto/category.go → repository/category.go → service/category.go → handler/category.go
 	v1.GET("/categories", d.Category.List)
 	v1.GET("/categories/:id", d.Category.Get)
-	//v1.POST("/categories", d.Category.Create)
-	//v1.PUT("/categories/:id", d.Category.Update)
-	//v1.DELETE("/categories/:id", d.Category.Delete)
 	v1.POST("/categories", middleware.AuthRequired(d.Config.JWTSecret), middleware.AdminRequired(), d.Category.Create)
 	v1.PUT("/categories/:id", middleware.AuthRequired(d.Config.JWTSecret), middleware.AdminRequired(), d.Category.Update)
 	v1.DELETE("/categories/:id", middleware.AuthRequired(d.Config.JWTSecret), middleware.AdminRequired(), d.Category.Delete)
 
 	// ==================== 商品 ====================
-	//v1.GET("/products", d.TODO.TODO("商品列表：分页 + 分类筛选 + 关键词 + 价格排序"))
-	//v1.GET("/products/:id", d.TODO.TODO("商品详情"))
-	//v1.POST("/products", d.TODO.TODO("创建商品"))
-	//v1.PUT("/products/:id", d.TODO.TODO("更新商品"))
-	//v1.DELETE("/products/:id", d.TODO.TODO("删除商品（软删除）"))
-
 	v1.GET("/products", d.Product.List)
 	v1.GET("/products/:id", d.Product.Get)
 	v1.POST("/products", d.Product.Create)
@@ -70,30 +62,16 @@ func New(d Deps) *gin.Engine {
 	v1.DELETE("/products/:id", d.Product.Delete)
 
 	// ==================== 用户 ====================
-	//v1.POST("/auth/register", d.TODO.TODO("注册：bcrypt 存密码 + 手机号唯一"))
-	//v1.POST("/auth/login", d.TODO.TODO("登录：校验密码 + 签发 JWT"))
 	v1.POST("/auth/register", d.User.Register)
 	v1.POST("/auth/login", d.User.Login)
 
 	// ==================== 需要登录才能访问的接口 ====================
-	// 这组接口目前没有鉴权保护，保持裸奔是为了本地调用方便。
-	//
-	// 实现 AuthRequired 之后，把下面这一行改成：
-	//
-	//	secured := v1.Group("", middleware.AuthRequired(d.Config.JWTSecret))
-	//
-	// 整组接口就都受保护了 —— 包括后面新增的。这就是「路由组」的价值。
-	//secured := v1.Group("")
 	secured := v1.Group("", middleware.AuthRequired(d.Config.JWTSecret))
 
 	// —— 用户 ——
 	secured.GET("/users/me", d.User.Me)
 
 	// —— 购物车 ——
-	//secured.GET("/cart", d.TODO.TODO("查看购物车"))
-	//secured.POST("/cart/items", d.TODO.TODO("加入购物车（同商品则数量累加）"))
-	//secured.PATCH("/cart/items/:id", d.TODO.TODO("修改购物车数量"))
-	//secured.DELETE("/cart/items/:id", d.TODO.TODO("从购物车删除"))
 	secured.GET("/cart", d.Cart.List)
 	secured.POST("/cart/items", d.Cart.Add)
 	secured.PATCH("/cart/items/:id", d.Cart.Update)
@@ -107,6 +85,9 @@ func New(d Deps) *gin.Engine {
 	secured.POST("/orders/:id/cancel", d.Order.Cancel)
 	secured.POST("/orders/:id/confirm", d.Order.Confirm)
 
+	secured.POST("/coupons/:id/receive", d.Coupon.Receive)
+	secured.GET("/coupons/me", d.Coupon.Mine)
+
 	// ==================== 支付回调 ====================
 	// 注意它**不需要登录**——调用方是支付平台，不是用户。
 	// 它的身份验证靠的是「验签」，不是 token。
@@ -117,6 +98,8 @@ func New(d Deps) *gin.Engine {
 	{
 		admin.GET("/orders", d.Order.AdminList)
 		admin.POST("/orders/:id/ship", d.Order.Ship)
+		admin.POST("/coupons", d.Coupon.Create)
+		admin.POST("/coupons/:id/status", d.Coupon.SetStatus)
 		admin.POST("/products/:id/status", d.TODO.TODO("商品上下架"))
 	}
 
