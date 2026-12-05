@@ -87,6 +87,7 @@ func New(d Deps) *gin.Engine {
 
 	secured.POST("/coupons/:id/receive", d.Coupon.Receive)
 	secured.GET("/coupons/me", d.Coupon.Mine)
+	secured.GET("/coupons/usable", d.Coupon.Usable)
 
 	// ==================== 支付回调 ====================
 	// 注意它**不需要登录**——调用方是支付平台，不是用户。

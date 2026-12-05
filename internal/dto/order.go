@@ -15,13 +15,15 @@ type OrderItemReq struct {
 
 // PreviewOrderReq 结算预览请求。
 type PreviewOrderReq struct {
-	Items []OrderItemReq `json:"items" binding:"required,min=1,dive"`
+	Items    []OrderItemReq `json:"items" binding:"required,min=1,dive"`
+	CouponID *uint64        `json:"coupon_id" binding:"omitempty,gt=0"`
 }
 
 // CreateOrderReq 提交订单请求。
 type CreateOrderReq struct {
-	Items  []OrderItemReq `json:"items" binding:"required,min=1,dive"`
-	Remark string         `json:"remark" binding:"max=255"`
+	Items    []OrderItemReq `json:"items" binding:"required,min=1,dive"`
+	Remark   string         `json:"remark" binding:"max=255"`
+	CouponID *uint64        `json:"coupon_id" binding:"omitempty,gt=0"`
 }
 
 // ListOrderQuery 我的订单列表查询参数。
@@ -43,17 +45,21 @@ type OrderItemResp struct {
 type PreviewOrderResp struct {
 	Items         []OrderItemResp `json:"items"`
 	TotalQuantity int             `json:"total_quantity"`
+	GoodsCents    money.Money     `json:"goods_cents"`
+	DiscountCents money.Money     `json:"discount_cents"`
 	TotalCents    money.Money     `json:"total_cents"`
 }
 
 // CreateOrderResp 提交订单成功后的响应。
 type CreateOrderResp struct {
-	ID          uint64          `json:"id"`
-	OrderNo     string          `json:"order_no"`
-	TotalCents  money.Money     `json:"total_cents"`
-	Status      int8            `json:"status"`
-	PayDeadline time.Time       `json:"pay_deadline"`
-	Items       []OrderItemResp `json:"items"`
+	ID            uint64          `json:"id"`
+	OrderNo       string          `json:"order_no"`
+	GoodsCents    money.Money     `json:"goods_cents"`
+	DiscountCents money.Money     `json:"discount_cents"`
+	TotalCents    money.Money     `json:"total_cents"`
+	Status        int8            `json:"status"`
+	PayDeadline   time.Time       `json:"pay_deadline"`
+	Items         []OrderItemResp `json:"items"`
 }
 
 // OrderListProductResp 是订单列表中的精简商品快照。

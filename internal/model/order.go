@@ -51,16 +51,18 @@ func CanTransit(from, to int8) bool {
 //	TotalCents   下单那一刻算出来的总额，落库固定下来。
 //	PayDeadline  支付截止时间。到点没付，需要定时任务关单并回滚库存。
 type Order struct {
-	ID          uint64      `gorm:"primaryKey" json:"id"`
-	OrderNo     string      `gorm:"size:32;not null;uniqueIndex" json:"order_no"`
-	UserID      uint64      `gorm:"not null;index" json:"user_id"`
-	TotalCents  money.Money `gorm:"not null;default:0" json:"total_cents"`
-	Status      int8        `gorm:"not null;default:10;index" json:"status"`
-	PayDeadline time.Time   `gorm:"not null" json:"pay_deadline"`
-	PaidAt      *time.Time  `json:"paid_at"`
-	Remark      string      `gorm:"size:255" json:"remark"`
-	CreatedAt   time.Time   `json:"created_at"`
-	UpdatedAt   time.Time   `json:"updated_at"`
+	ID            uint64      `gorm:"primaryKey" json:"id"`
+	OrderNo       string      `gorm:"size:32;not null;uniqueIndex" json:"order_no"`
+	UserID        uint64      `gorm:"not null;index" json:"user_id"`
+	TotalCents    money.Money `gorm:"not null;default:0" json:"total_cents"`
+	CouponID      *uint64     `json:"coupon_id,omitempty"` // user_coupons.id, not coupons.id
+	DiscountCents money.Money `gorm:"not null;default:0" json:"discount_cents"`
+	Status        int8        `gorm:"not null;default:10;index" json:"status"`
+	PayDeadline   time.Time   `gorm:"not null" json:"pay_deadline"`
+	PaidAt        *time.Time  `json:"paid_at"`
+	Remark        string      `gorm:"size:255" json:"remark"`
+	CreatedAt     time.Time   `json:"created_at"`
+	UpdatedAt     time.Time   `json:"updated_at"`
 
 	Items []OrderItem `gorm:"foreignKey:OrderID" json:"items,omitempty"`
 }

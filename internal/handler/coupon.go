@@ -45,6 +45,20 @@ func (h *CouponHandler) Mine(c *gin.Context) {
 	response.OK(c, result)
 }
 
+func (h *CouponHandler) Usable(c *gin.Context) {
+	var query dto.UsableCouponsQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		response.Fail(c, errcode.ErrInvalidParam)
+		return
+	}
+	result, err := h.svc.Usable(c.Request.Context(), middleware.CurrentUserID(c), *query.TotalCents)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, result)
+}
+
 func (h *CouponHandler) Create(c *gin.Context) {
 	var req dto.CreateCouponReq
 	if !bindJSON(c, &req) {

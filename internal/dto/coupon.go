@@ -37,3 +37,13 @@ type MyCouponsResp struct {
 	List  []MyCouponItem `json:"list"`
 	Total int            `json:"total"`
 }
+
+type UsableCouponsQuery struct {
+	TotalCents *money.Money `form:"total_cents" binding:"required,gte=0"`
+}
+
+type UsableCouponItem struct {
+	ID            uint64      `json:"id"`
+	Name          string      `json:"name"`
+	DiscountCents money.Money `json:"discount_cents"`
+}

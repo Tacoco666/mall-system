@@ -40,8 +40,33 @@ func newTestRouterWithOrderRepo(repo service.OrderRepository) http.Handler {
 		Product:  handler.NewProductHandler(service.NewProductService(nil, nil)),
 		Cart:     handler.NewCartHandler(service.NewCartService(nil, nil)),
 		Order:    handler.NewOrderHandler(service.NewOrderService(repo, nil, 30*time.Minute, "test-pay-secret")),
+		Coupon:   handler.NewCouponHandler(service.NewCouponService(nil)),
 		TODO:     &handler.TODOHandler{},
 	})
+}
+
+func TestCouponRouteAuthorization(t *testing.T) {
+	r := newTestRouter()
+	for _, tc := range []struct {
+		method string
+		path   string
+		role   string
+		want   int
+	}{
+		{http.MethodPost, "/api/v1/coupons/1/receive", "", http.StatusUnauthorized},
+		{http.MethodGet, "/api/v1/coupons/me", "", http.StatusUnauthorized},
+		{http.MethodGet, "/api/v1/coupons/usable", "", http.StatusUnauthorized},
+		{http.MethodPost, "/api/v1/admin/coupons", model.RoleUser, http.StatusForbidden},
+		{http.MethodPost, "/api/v1/admin/coupons/1/status", model.RoleUser, http.StatusForbidden},
+		{http.MethodGet, "/api/v1/coupons/usable", model.RoleUser, http.StatusBadRequest},
+	} {
+		t.Run(tc.method+" "+tc.path+" "+tc.role, func(t *testing.T) {
+			w := requestWithRole(t, r, tc.method, tc.path, tc.role)
+			if w.Code != tc.want {
+				t.Fatalf("got %d, want %d: %s", w.Code, tc.want, w.Body.String())
+			}
+		})
+	}
 }
 
 func TestHealthz(t *testing.T) {

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"mall-backend/internal/model"
 	"mall-backend/internal/repository"
 	"mall-backend/pkg/errcode"
+	"mall-backend/pkg/money"
 )
 
 type CouponRepository interface {
@@ -105,6 +107,37 @@ func (s *CouponService) Mine(ctx context.Context, userID uint64, q dto.MyCoupons
 		})
 	}
 	return &dto.MyCouponsResp{List: list, Total: len(list)}, nil
+}
+
+func (s *CouponService) Usable(ctx context.Context, userID uint64, goods money.Money) ([]dto.UsableCouponItem, error) {
+	if userID == 0 {
+		return nil, errcode.ErrUnauthorized
+	}
+	if goods < 0 {
+		return nil, errcode.ErrInvalidParam
+	}
+	rows, err := s.repo.ListOwned(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	now, err := s.repo.Now(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]dto.UsableCouponItem, 0, len(rows))
+	for _, row := range rows {
+		if row.Status != model.UserCouponAvailable {
+			continue
+		}
+		if _, err := orderCouponDiscount(row.Terms(), now, goods); err != nil {
+			continue
+		}
+		list = append(list, dto.UsableCouponItem{ID: row.UserCouponID, Name: row.Name, DiscountCents: row.DiscountCents})
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		return list[i].DiscountCents > list[j].DiscountCents
+	})
+	return list, nil
 }
 
 func (s *CouponService) Create(ctx context.Context, req dto.CreateCouponReq) (*model.Coupon, error) {
