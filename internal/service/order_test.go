@@ -20,24 +20,34 @@ type orderCartKey struct {
 }
 
 type orderFakeState struct {
-	products  map[uint64]model.Product
-	orders    map[string]model.Order
-	cartItems map[orderCartKey]bool
-	nextID    uint64
+	products     map[uint64]model.Product
+	orders       map[string]model.Order
+	cartItems    map[orderCartKey]bool
+	coupons      map[uint64]model.Coupon
+	ownedCoupons map[uint64]model.UserCoupon
+	nextID       uint64
 }
 
 func newOrderFakeState() orderFakeState {
 	return orderFakeState{
-		products:  map[uint64]model.Product{},
-		orders:    map[string]model.Order{},
-		cartItems: map[orderCartKey]bool{},
-		nextID:    1,
+		products:     map[uint64]model.Product{},
+		orders:       map[string]model.Order{},
+		cartItems:    map[orderCartKey]bool{},
+		coupons:      map[uint64]model.Coupon{},
+		ownedCoupons: map[uint64]model.UserCoupon{},
+		nextID:       1,
 	}
 }
 
 func (s orderFakeState) clone() orderFakeState {
 	cloned := newOrderFakeState()
 	cloned.nextID = s.nextID
+	for id, coupon := range s.coupons {
+		cloned.coupons[id] = coupon
+	}
+	for id, coupon := range s.ownedCoupons {
+		cloned.ownedCoupons[id] = coupon
+	}
 	for id, product := range s.products {
 		cloned.products[id] = product
 	}
@@ -312,7 +322,7 @@ func (f *fakeOrderTx) TransitionOrderStatus(
 func (f *fakeOrderTx) CancelExpiredOrder(
 	_ context.Context,
 	orderID uint64,
-) ([]model.OrderItem, bool, error) {
+) (*model.Order, bool, error) {
 	for orderNo, order := range f.state.orders {
 		if order.ID != orderID ||
 			order.Status != model.OrderStatusPending ||
@@ -321,7 +331,8 @@ func (f *fakeOrderTx) CancelExpiredOrder(
 		}
 		order.Status = model.OrderStatusCancelled
 		f.state.orders[orderNo] = order
-		return append([]model.OrderItem(nil), order.Items...), true, nil
+		order.Items = append([]model.OrderItem(nil), order.Items...)
+		return &order, true, nil
 	}
 	return nil, false, nil
 }

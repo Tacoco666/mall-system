@@ -34,12 +34,12 @@ func (s *OrderService) CloseExpiredOrders(ctx context.Context) (int, error) {
 		}
 		var updated bool
 		err := s.repo.Transaction(ctx, func(tx repository.OrderTx) error {
-			items, changed, err := tx.CancelExpiredOrder(ctx, id)
+			order, changed, err := tx.CancelExpiredOrder(ctx, id)
 			if err != nil || !changed {
 				return err
 			}
 			updated = true
-			return restoreOrderInventory(ctx, tx, items)
+			return restoreOrderResources(ctx, tx, order)
 		})
 		if err != nil {
 			failed++

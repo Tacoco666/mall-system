@@ -1,0 +1,3 @@
+ALTER TABLE orders
+    ADD COLUMN coupon_id BIGINT UNSIGNED NULL,
+    ADD COLUMN discount_cents BIGINT NOT NULL DEFAULT 0;

@@ -18,6 +18,7 @@ import (
 	"mall-backend/internal/model"
 	"mall-backend/internal/repository"
 	"mall-backend/pkg/errcode"
+	"mall-backend/pkg/money"
 )
 
 type OrderRepository interface {
@@ -28,6 +29,8 @@ type OrderRepository interface {
 	ListForAdmin(ctx context.Context, status *int8, page, pageSize int) ([]model.Order, map[uint64]string, int64, error)
 	TransitionByOrderNo(ctx context.Context, orderNo string, from, to int8) (bool, error)
 	TransitionByOrderNoAndUserID(ctx context.Context, orderNo string, userID uint64, from, to int8) (bool, error)
+	PreviewCoupon(ctx context.Context, userID, userCouponID uint64) (*model.OwnedCoupon, error)
+	CouponNow(ctx context.Context) (time.Time, error)
 }
 
 type OrderProductRepository interface {
@@ -148,9 +151,16 @@ func (s *OrderService) Preview(
 			SubtotalCents: subtotal,
 		})
 		resp.TotalQuantity += item.Quantity
-		resp.TotalCents += subtotal
+		resp.GoodsCents += subtotal
 	}
 
+	if req.CouponID != nil {
+		resp.DiscountCents, err = s.previewOrderDiscount(ctx, userID, *req.CouponID, resp.GoodsCents)
+		if err != nil {
+			return nil, err
+		}
+	}
+	resp.TotalCents = resp.GoodsCents - resp.DiscountCents
 	return resp, nil
 }
 
@@ -226,7 +236,7 @@ func (s *OrderService) Create(
 				}
 
 				subtotal := product.PriceCents.Mul(item.Quantity)
-				order.TotalCents += subtotal
+				resp.GoodsCents += subtotal
 
 				orderItems = append(orderItems, model.OrderItem{
 					ProductID:     product.ID,
@@ -245,6 +255,17 @@ func (s *OrderService) Create(
 					SubtotalCents: subtotal,
 				})
 			}
+
+			if req.CouponID != nil {
+				discount, err := redeemOrderCoupon(ctx, tx, order, *req.CouponID, resp.GoodsCents)
+				if err != nil {
+					return err
+				}
+				order.CouponID = req.CouponID
+				order.DiscountCents = discount
+			}
+			resp.DiscountCents = order.DiscountCents
+			order.TotalCents = resp.GoodsCents - order.DiscountCents
 
 			if err := tx.CreateOrder(ctx, order); err != nil {
 				return err
@@ -435,7 +456,7 @@ func (s *OrderService) Cancel(
 			return errcode.ErrOrderStatus
 		}
 
-		return restoreOrderInventory(ctx, tx, order.Items)
+		return restoreOrderResources(ctx, tx, order)
 	})
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -448,6 +469,87 @@ func (s *OrderService) Cancel(
 		OrderNo: orderNo,
 		Status:  model.OrderStatusCancelled,
 	}, nil
+}
+
+func restoreOrderResources(ctx context.Context, tx repository.OrderTx, order *model.Order) error {
+	if err := restoreOrderInventory(ctx, tx, order.Items); err != nil {
+		return err
+	}
+	if order.CouponID != nil {
+		return tx.ReturnCoupon(ctx, order)
+	}
+	return nil
+}
+
+func (s *OrderService) previewOrderDiscount(ctx context.Context, userID, id uint64, goods money.Money) (money.Money, error) {
+	owned, err := s.repo.PreviewCoupon(ctx, userID, id)
+	if err != nil {
+		return 0, mapOrderCouponError(err)
+	}
+	if err := checkOwnedCouponStatus(owned.Status); err != nil {
+		return 0, err
+	}
+	now, err := s.repo.CouponNow(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return orderCouponDiscount(owned.Terms(), now, goods)
+}
+
+func redeemOrderCoupon(ctx context.Context, tx repository.OrderTx, order *model.Order, id uint64, goods money.Money) (money.Money, error) {
+	coupon, err := tx.CheckoutCouponForUpdate(ctx, order.UserID, id)
+	if err != nil {
+		return 0, mapOrderCouponError(err)
+	}
+	used, err := tx.MarkCouponUsed(ctx, order.UserID, id, order.OrderNo)
+	if err != nil {
+		return 0, err
+	}
+	if !used {
+		status, err := tx.OwnedCouponStatus(ctx, order.UserID, id)
+		if err != nil {
+			return 0, mapOrderCouponError(err)
+		}
+		if err := checkOwnedCouponStatus(status); err != nil {
+			return 0, err
+		}
+		return 0, errcode.ErrCouponUnavailable
+	}
+	now, err := tx.CouponNow(ctx)
+	if err != nil {
+		return 0, err
+	}
+	// A validation error rolls the conditional write and inventory back together.
+	return orderCouponDiscount(*coupon, now, goods)
+}
+
+func checkOwnedCouponStatus(status int8) error {
+	switch status {
+	case model.UserCouponAvailable:
+		return nil
+	case model.UserCouponExpired:
+		return errcode.ErrCouponInactive
+	default:
+		return errcode.ErrCouponUnavailable
+	}
+}
+
+func orderCouponDiscount(coupon model.Coupon, now time.Time, goods money.Money) (money.Money, error) {
+	// Template status controls receipt only; a previously issued coupon still works.
+	if !coupon.InWindow(now) {
+		return 0, errcode.ErrCouponInactive
+	}
+	if goods < coupon.ThresholdCents {
+		return 0, errcode.ErrCouponThreshold
+	}
+	return min(goods, coupon.DiscountCents), nil
+}
+
+func mapOrderCouponError(err error) error {
+	if errors.Is(err, repository.ErrNotFound) {
+		return errcode.ErrCouponUnavailable
+	}
+	return err
 }
 
 // restoreOrderInventory acquires product locks in the same order as checkout.

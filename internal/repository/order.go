@@ -30,10 +30,15 @@ type OrderTx interface {
 
 	OrderForUpdate(ctx context.Context, orderNo string, userID uint64) (*model.Order, error)
 	TransitionOrderStatus(ctx context.Context, orderID, userID uint64, from, to int8) (bool, error)
-	CancelExpiredOrder(ctx context.Context, orderID uint64) ([]model.OrderItem, bool, error)
+	CancelExpiredOrder(ctx context.Context, orderID uint64) (*model.Order, bool, error)
 	RestoreStockAndReduceSales(ctx context.Context, productID uint64, quantity int) error
 	PaymentOrderForUpdate(ctx context.Context, orderNo string) (*model.Order, error)
 	MarkPaid(ctx context.Context, orderNo string, paidAt time.Time) (bool, error)
+	CheckoutCouponForUpdate(ctx context.Context, userID, userCouponID uint64) (*model.Coupon, error)
+	MarkCouponUsed(ctx context.Context, userID, userCouponID uint64, orderNo string) (bool, error)
+	OwnedCouponStatus(ctx context.Context, userID, userCouponID uint64) (int8, error)
+	ReturnCoupon(ctx context.Context, order *model.Order) error
+	CouponNow(ctx context.Context) (time.Time, error)
 }
 
 type orderTx struct {
@@ -281,7 +286,7 @@ func (t *orderTx) TransitionOrderStatus(
 func (t *orderTx) CancelExpiredOrder(
 	ctx context.Context,
 	orderID uint64,
-) ([]model.OrderItem, bool, error) {
+) (*model.Order, bool, error) {
 	db := t.db.WithContext(ctx)
 	result := db.Model(&model.Order{}).
 		Where("id = ? AND status = ? AND pay_deadline < NOW()", orderID, model.OrderStatusPending).
@@ -290,11 +295,11 @@ func (t *orderTx) CancelExpiredOrder(
 		return nil, false, translate(result.Error)
 	}
 
-	var items []model.OrderItem
-	if err := db.Where("order_id = ?", orderID).Find(&items).Error; err != nil {
+	var order model.Order
+	if err := db.Preload("Items").Take(&order, orderID).Error; err != nil {
 		return nil, false, translate(err)
 	}
-	return items, true, nil
+	return &order, true, nil
 }
 
 // Unscoped also restores products that were soft-deleted after checkout.
