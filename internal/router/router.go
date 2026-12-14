@@ -15,14 +15,16 @@ import (
 // 用一个结构体传，比 New(cfg, cate, user, cart, order, pay...) 好：
 // 以后加一个 handler 不用改所有调用点。
 type Deps struct {
-	Config   *config.Config
-	Category *handler.CategoryHandler
-	User     *handler.UserHandler
-	Product  *handler.ProductHandler
-	Cart     *handler.CartHandler
-	Order    *handler.OrderHandler
-	Coupon   *handler.CouponHandler
-	TODO     *handler.TODOHandler
+	Config    *config.Config
+	Category  *handler.CategoryHandler
+	User      *handler.UserHandler
+	Product   *handler.ProductHandler
+	Cart      *handler.CartHandler
+	Order     *handler.OrderHandler
+	Coupon    *handler.CouponHandler
+	Cache     *handler.CacheHandler
+	RateLimit middleware.RequestLimiter
+	TODO      *handler.TODOHandler
 }
 
 // New 组装整个 HTTP 服务。**这里是全项目唯一的接口清单**，
@@ -63,7 +65,7 @@ func New(d Deps) *gin.Engine {
 
 	// ==================== 用户 ====================
 	v1.POST("/auth/register", d.User.Register)
-	v1.POST("/auth/login", d.User.Login)
+	v1.POST("/auth/login", middleware.RateLimit(d.RateLimit), d.User.Login)
 
 	// ==================== 需要登录才能访问的接口 ====================
 	secured := v1.Group("", middleware.AuthRequired(d.Config.JWTSecret))
@@ -79,13 +81,13 @@ func New(d Deps) *gin.Engine {
 
 	// —— 订单 ——
 	secured.POST("/orders/preview", d.Order.Preview)
-	secured.POST("/orders", d.Order.Create)
+	secured.POST("/orders", middleware.RateLimit(d.RateLimit), d.Order.Create)
 	secured.GET("/orders", d.Order.List)
 	secured.GET("/orders/:id", d.Order.Get)
 	secured.POST("/orders/:id/cancel", d.Order.Cancel)
 	secured.POST("/orders/:id/confirm", d.Order.Confirm)
 
-	secured.POST("/coupons/:id/receive", d.Coupon.Receive)
+	secured.POST("/coupons/:id/receive", middleware.RateLimit(d.RateLimit), d.Coupon.Receive)
 	secured.GET("/coupons/me", d.Coupon.Mine)
 	secured.GET("/coupons/usable", d.Coupon.Usable)
 
@@ -101,6 +103,7 @@ func New(d Deps) *gin.Engine {
 		admin.POST("/orders/:id/ship", d.Order.Ship)
 		admin.POST("/coupons", d.Coupon.Create)
 		admin.POST("/coupons/:id/status", d.Coupon.SetStatus)
+		admin.GET("/cache/stats", d.Cache.Stats)
 		admin.POST("/products/:id/status", d.TODO.TODO("商品上下架"))
 	}
 

@@ -19,7 +19,13 @@ type Config struct {
 	// RedisAddr 形如 "127.0.0.1:6379"，留空表示不使用缓存
 	RedisAddr string
 	// JWTSecret 签发 token 的密钥。生产环境必须改，且不能提交进 git。
-	JWTSecret string
+	// Redis 商品缓存基准 TTL，单位秒
+	CacheTTLSec int
+	// Redis 空值缓存 TTL，单位秒
+	CacheEmptyTTLSec int
+	// 每个 IP + 接口每分钟最大请求数
+	RateLimitPerMin int
+	JWTSecret       string
 	// JWTExpire token 有效期
 	JWTExpire time.Duration
 	// AutoMigrate 是否启动时自动建表。仅开发环境为 true。
@@ -40,6 +46,9 @@ func Load() (*Config, error) {
 		HTTPAddr:           getEnv("HTTP_ADDR", ":8080"),
 		DBDSN:              getEnv("DB_DSN", "root:root123456@tcp(127.0.0.1:3306)/mall?charset=utf8mb4&parseTime=True&loc=Local"),
 		RedisAddr:          getEnv("REDIS_ADDR", ""),
+		CacheTTLSec:        getEnvInt("CACHE_TTL_SEC", 300),
+		CacheEmptyTTLSec:   getEnvInt("CACHE_EMPTY_TTL_SEC", 60),
+		RateLimitPerMin:    getEnvInt("RATE_LIMIT_PER_MIN", 60),
 		JWTSecret:          getEnv("JWT_SECRET", ""),
 		JWTExpire:          getEnvDuration("JWT_EXPIRE", 7*24*time.Hour),
 		PaySecret:          getEnv("PAY_SECRET", ""),
@@ -47,6 +56,17 @@ func Load() (*Config, error) {
 		OrderPayTimeout:    getEnvDuration("ORDER_PAY_TIMEOUT", 30*time.Minute),
 	}
 	cfg.AutoMigrate = getEnvBool("AUTO_MIGRATE", cfg.Env != "prod")
+	if cfg.CacheTTLSec <= 0 {
+		return nil, fmt.Errorf("CACHE_TTL_SEC 必须大于 0")
+	}
+
+	if cfg.CacheEmptyTTLSec <= 0 {
+		return nil, fmt.Errorf("CACHE_EMPTY_TTL_SEC 必须大于 0")
+	}
+
+	if cfg.RateLimitPerMin <= 0 {
+		return nil, fmt.Errorf("RATE_LIMIT_PER_MIN 必须大于 0")
+	}
 
 	if cfg.JWTSecret == "" {
 		// 开发环境给个默认值，避免新手卡在「服务起不来」；生产环境必须报错。
@@ -105,4 +125,17 @@ func getEnvDuration(key string, def time.Duration) time.Duration {
 		return def
 	}
 	return d
+}
+func getEnvInt(key string, def int) int {
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return def
+	}
+
+	return n
 }

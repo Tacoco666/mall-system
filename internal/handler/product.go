@@ -48,7 +48,13 @@ func (h *ProductHandler) Get(c *gin.Context) {
 		return
 	}
 
-	item, err := h.svc.Get(c.Request.Context(), id)
+	item, cacheHit, err := h.svc.GetDetail(c.Request.Context(), id)
+	if cacheHit {
+		c.Header("X-Cache", "HIT")
+	} else {
+		c.Header("X-Cache", "MISS")
+	}
+
 	if err != nil {
 		response.Fail(c, err)
 		return
