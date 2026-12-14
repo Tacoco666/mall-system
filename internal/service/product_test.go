@@ -3,11 +3,15 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"mall-backend/internal/dto"
 	"mall-backend/internal/model"
 	"mall-backend/internal/repository"
+	appcache "mall-backend/pkg/cache"
 	"mall-backend/pkg/errcode"
 	"mall-backend/pkg/money"
 )
@@ -16,6 +20,29 @@ type fakeProductRepo struct {
 	items   map[uint64]*model.Product
 	nextID  uint64
 	listAll []model.Product
+}
+
+type blockingProductRepo struct {
+	ProductRepo
+	product  *model.Product
+	started  chan struct{}
+	release  chan struct{}
+	startOne sync.Once
+	getCalls atomic.Int64
+}
+
+func (f *blockingProductRepo) GetByID(
+	_ context.Context,
+	_ uint64,
+) (*model.Product, error) {
+	f.getCalls.Add(1)
+	f.startOne.Do(func() {
+		close(f.started)
+	})
+	<-f.release
+
+	cp := *f.product
+	return &cp, nil
 }
 
 func newFakeProductRepo() *fakeProductRepo {
@@ -109,6 +136,35 @@ func (f *fakeProductCategoryRepo) GetByID(_ context.Context, id uint64) (*model.
 	return &cp, nil
 }
 
+type fakeProductDetailCache struct {
+	deletedIDs []uint64
+	deleteErr  error
+}
+
+func (f *fakeProductDetailCache) GetProduct(
+	_ context.Context,
+	_ uint64,
+) ([]byte, appcache.ProductCacheState, error) {
+	return nil, appcache.ProductCacheMiss, nil
+}
+
+func (f *fakeProductDetailCache) SetProduct(
+	_ context.Context,
+	_ uint64,
+	_ []byte,
+) error {
+	return nil
+}
+
+func (f *fakeProductDetailCache) SetEmpty(_ context.Context, _ uint64) error {
+	return nil
+}
+
+func (f *fakeProductDetailCache) Delete(_ context.Context, id uint64) error {
+	f.deletedIDs = append(f.deletedIDs, id)
+	return f.deleteErr
+}
+
 func TestProductList_只返回在售商品并返回总数(t *testing.T) {
 	productRepo := newFakeProductRepo()
 	categoryRepo := newFakeProductCategoryRepo()
@@ -169,6 +225,67 @@ func TestProductGet_下架商品返回商品已下架(t *testing.T) {
 	}
 }
 
+func TestProductGetDetail_同一商品并发请求只回源一次(t *testing.T) {
+	repo := &blockingProductRepo{
+		product: &model.Product{
+			ID:         1,
+			CategoryID: 1,
+			Name:       "热点商品",
+			Status:     model.ProductStatusOnSale,
+		},
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	productCache := &fakeProductDetailCache{}
+	svc := NewProductService(
+		repo,
+		newFakeProductCategoryRepo(),
+		productCache,
+	)
+
+	const workers = 20
+	start := make(chan struct{})
+	results := make(chan error, workers)
+	var ready sync.WaitGroup
+	var done sync.WaitGroup
+	ready.Add(workers)
+	done.Add(workers)
+
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer done.Done()
+			ready.Done()
+			<-start
+
+			product, _, err := svc.GetDetail(context.Background(), 1)
+			if err == nil && (product == nil || product.ID != 1) {
+				err = errors.New("返回的商品不正确")
+			}
+			results <- err
+		}()
+	}
+
+	ready.Wait()
+	close(start)
+
+	// 等第一条请求进入 Repository，其他请求会在 singleflight 中等待。
+	<-repo.started
+	time.Sleep(50 * time.Millisecond)
+	close(repo.release)
+
+	done.Wait()
+	close(results)
+
+	for err := range results {
+		if err != nil {
+			t.Fatalf("并发查询商品失败: %v", err)
+		}
+	}
+	if got := repo.getCalls.Load(); got != 1 {
+		t.Fatalf("数据库 GetByID 应只执行 1 次，实际执行 %d 次", got)
+	}
+}
+
 func TestProductUpdate_只更新传入字段(t *testing.T) {
 	productRepo := newFakeProductRepo()
 	svc := NewProductService(productRepo, newFakeProductCategoryRepo())
@@ -207,6 +324,83 @@ func TestProductUpdate_只更新传入字段(t *testing.T) {
 	}
 	if updated.Description != "细口壶" {
 		t.Fatalf("没传 description 时不应该改变，实际 %q", updated.Description)
+	}
+}
+
+func TestProductWrite_成功后删除对应缓存(t *testing.T) {
+	productRepo := newFakeProductRepo()
+	productCache := &fakeProductDetailCache{}
+	svc := NewProductService(
+		productRepo,
+		newFakeProductCategoryRepo(),
+		productCache,
+	)
+	ctx := context.Background()
+
+	product, err := svc.Create(ctx, dto.CreateProductReq{
+		CategoryID: 1,
+		Name:       "缓存一致性测试商品",
+		PriceCents: 1000,
+		Stock:      10,
+	})
+	if err != nil {
+		t.Fatalf("创建商品失败: %v", err)
+	}
+
+	newName := "缓存一致性测试商品 Pro"
+	if _, err := svc.Update(ctx, product.ID, dto.UpdateProductReq{
+		Name: &newName,
+	}); err != nil {
+		t.Fatalf("更新商品失败: %v", err)
+	}
+
+	if err := svc.Delete(ctx, product.ID); err != nil {
+		t.Fatalf("删除商品失败: %v", err)
+	}
+
+	if len(productCache.deletedIDs) != 3 {
+		t.Fatalf(
+			"创建、更新、删除后应各删除一次缓存，实际删除 %d 次",
+			len(productCache.deletedIDs),
+		)
+	}
+	for i, id := range productCache.deletedIDs {
+		if id != product.ID {
+			t.Fatalf("第 %d 次删除的商品 ID=%d，期望 %d", i+1, id, product.ID)
+		}
+	}
+}
+
+func TestProductUpdate_缓存删除失败不影响数据库结果(t *testing.T) {
+	productRepo := newFakeProductRepo()
+	productCache := &fakeProductDetailCache{
+		deleteErr: errors.New("redis unavailable"),
+	}
+	svc := NewProductService(
+		productRepo,
+		newFakeProductCategoryRepo(),
+		productCache,
+	)
+	ctx := context.Background()
+
+	product, err := svc.Create(ctx, dto.CreateProductReq{
+		CategoryID: 1,
+		Name:       "原名称",
+		PriceCents: 1000,
+	})
+	if err != nil {
+		t.Fatalf("创建商品失败: %v", err)
+	}
+
+	newName := "新名称"
+	updated, err := svc.Update(ctx, product.ID, dto.UpdateProductReq{
+		Name: &newName,
+	})
+	if err != nil {
+		t.Fatalf("缓存删除失败不应让已成功的数据库更新返回失败: %v", err)
+	}
+	if updated.Name != newName {
+		t.Fatalf("商品名称未更新，实际 %q", updated.Name)
 	}
 }
 

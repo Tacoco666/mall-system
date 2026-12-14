@@ -12,9 +12,11 @@ import (
 	"mall-backend/internal/config"
 	"mall-backend/internal/dto"
 	"mall-backend/internal/handler"
+	"mall-backend/internal/middleware"
 	"mall-backend/internal/model"
 	"mall-backend/internal/repository"
 	"mall-backend/internal/service"
+	appcache "mall-backend/pkg/cache"
 	"mall-backend/pkg/errcode"
 	appjwt "mall-backend/pkg/jwt"
 )
@@ -26,23 +28,140 @@ const testJWTSecret = "test-secret"
 //
 // 这类测试的价值：以后你改路由、加中间件，跑一下就知道有没有把老接口搞坏。
 func newTestRouter() http.Handler {
-	return newTestRouterWithOrderRepo(nil)
+	return newTestRouterWithDependencies(nil, nil)
 }
 
 func newTestRouterWithOrderRepo(repo service.OrderRepository) http.Handler {
+	return newTestRouterWithDependencies(repo, nil)
+}
+
+func newTestRouterWithDependencies(
+	repo service.OrderRepository,
+	rateLimiter middleware.RequestLimiter,
+) http.Handler {
 	cfg := &config.Config{Env: "test", JWTSecret: testJWTSecret}
 	return New(Deps{
 		Config: cfg,
 		// 分类 handler 依赖 service，service 依赖 repo。
 		// 这里只用路由，不会真的调它，所以 repo 传 nil 是安全的。
-		Category: handler.NewCategoryHandler(service.NewCategoryService(nil)),
-		User:     handler.NewUserHandler(service.NewUserService(nil, cfg.JWTSecret, cfg.JWTExpire)),
-		Product:  handler.NewProductHandler(service.NewProductService(nil, nil)),
-		Cart:     handler.NewCartHandler(service.NewCartService(nil, nil)),
-		Order:    handler.NewOrderHandler(service.NewOrderService(repo, nil, 30*time.Minute, "test-pay-secret")),
-		Coupon:   handler.NewCouponHandler(service.NewCouponService(nil)),
-		TODO:     &handler.TODOHandler{},
+		Category:  handler.NewCategoryHandler(service.NewCategoryService(nil)),
+		User:      handler.NewUserHandler(service.NewUserService(nil, cfg.JWTSecret, cfg.JWTExpire)),
+		Product:   handler.NewProductHandler(service.NewProductService(nil, nil)),
+		Cart:      handler.NewCartHandler(service.NewCartService(nil, nil)),
+		Order:     handler.NewOrderHandler(service.NewOrderService(repo, nil, 30*time.Minute, "test-pay-secret")),
+		Coupon:    handler.NewCouponHandler(service.NewCouponService(nil)),
+		Cache:     handler.NewCacheHandler(appcache.NewProductCache(nil, 0, 0)),
+		RateLimit: rateLimiter,
+		TODO:      &handler.TODOHandler{},
 	})
+}
+
+type denyRequestLimiter struct {
+	keys []string
+}
+
+func (l *denyRequestLimiter) Allow(
+	_ context.Context,
+	key string,
+) (middleware.RateLimitDecision, error) {
+	l.keys = append(l.keys, key)
+	return middleware.RateLimitDecision{
+		Allowed:    false,
+		RetryAfter: 12 * time.Second,
+	}, nil
+}
+
+func TestRateLimitRoutesRejectBeforeHandlers(t *testing.T) {
+	limiter := &denyRequestLimiter{}
+	r := newTestRouterWithDependencies(nil, limiter)
+
+	tests := []struct {
+		name string
+		path string
+		role string
+	}{
+		{name: "login", path: "/api/v1/auth/login"},
+		{name: "create order", path: "/api/v1/orders", role: model.RoleUser},
+		{name: "receive coupon", path: "/api/v1/coupons/1/receive", role: model.RoleUser},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := requestWithRole(t, r, http.MethodPost, tt.path, tt.role)
+			if w.Code != http.StatusTooManyRequests {
+				t.Fatalf("got HTTP %d, want 429: %s", w.Code, w.Body.String())
+			}
+			if w.Header().Get("Retry-After") != "12" {
+				t.Fatalf(
+					"got Retry-After %q, want 12",
+					w.Header().Get("Retry-After"),
+				)
+			}
+
+			var resp struct {
+				Code int `json:"code"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("response is not valid JSON: %v", err)
+			}
+			if resp.Code != errcode.ErrTooManyReq.Code {
+				t.Fatalf(
+					"got business code %d, want %d",
+					resp.Code,
+					errcode.ErrTooManyReq.Code,
+				)
+			}
+		})
+	}
+
+	if len(limiter.keys) != len(tests) {
+		t.Fatalf("limiter called %d times, want %d", len(limiter.keys), len(tests))
+	}
+}
+
+func TestCacheStatsRouteAuthorization(t *testing.T) {
+	r := newTestRouter()
+
+	for _, tc := range []struct {
+		name string
+		role string
+		want int
+	}{
+		{name: "no token", want: http.StatusUnauthorized},
+		{name: "ordinary user", role: model.RoleUser, want: http.StatusForbidden},
+		{name: "admin", role: model.RoleAdmin, want: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := requestWithRole(
+				t,
+				r,
+				http.MethodGet,
+				"/api/v1/admin/cache/stats",
+				tc.role,
+			)
+			if w.Code != tc.want {
+				t.Fatalf("got HTTP %d, want %d: %s", w.Code, tc.want, w.Body.String())
+			}
+
+			if tc.role != model.RoleAdmin {
+				return
+			}
+
+			var resp struct {
+				Code int                        `json:"code"`
+				Data appcache.ProductCacheStats `json:"data"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("response is not valid JSON: %v", err)
+			}
+			if resp.Code != 0 {
+				t.Fatalf("got business code %d: %s", resp.Code, w.Body.String())
+			}
+			if resp.Data != (appcache.ProductCacheStats{}) {
+				t.Fatalf("unexpected initial cache stats: %+v", resp.Data)
+			}
+		})
+	}
 }
 
 func TestCouponRouteAuthorization(t *testing.T) {

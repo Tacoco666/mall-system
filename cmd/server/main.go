@@ -11,6 +11,7 @@ import (
 
 	"mall-backend/internal/config"
 	"mall-backend/internal/handler"
+	"mall-backend/internal/middleware"
 	"mall-backend/internal/model"
 	"mall-backend/internal/repository"
 	"mall-backend/internal/router"
@@ -59,14 +60,31 @@ func main() {
 	if rdb != nil {
 		logger.Info("缓存已就绪", "addr", cfg.RedisAddr)
 	}
+	rateLimiter := middleware.NewSlidingWindowLimiter(
+		rdb,
+		cfg.RateLimitPerMin,
+		time.Minute,
+	)
 
 	// ---------- 3. 依赖装配（显式、可读，不用反射注入） ----------
 	categoryRepo := repository.NewCategoryRepo(gdb)
 	categorySvc := service.NewCategoryService(categoryRepo)
 	categoryHandler := handler.NewCategoryHandler(categorySvc)
+
 	productRepo := repository.NewProductRepo(gdb)
-	productSvc := service.NewProductService(productRepo, categoryRepo)
+	productDetailCache := cache.NewProductCache(
+		rdb,
+		time.Duration(cfg.CacheTTLSec)*time.Second,
+		time.Duration(cfg.CacheEmptyTTLSec)*time.Second,
+	)
+	productSvc := service.NewProductService(
+		productRepo,
+		categoryRepo,
+		productDetailCache,
+	)
 	productHandler := handler.NewProductHandler(productSvc)
+	cacheHandler := handler.NewCacheHandler(productDetailCache)
+
 	cartRepo := repository.NewCartRepo(gdb)
 	cartSvc := service.NewCartService(cartRepo, productRepo)
 	cartHandler := handler.NewCartHandler(cartSvc)
@@ -88,14 +106,16 @@ func main() {
 	couponHandler := handler.NewCouponHandler(couponSvc)
 	// ---------- 4. 路由 ----------
 	r := router.New(router.Deps{
-		Config:   cfg,
-		Category: categoryHandler,
-		User:     userHandler,
-		Product:  productHandler,
-		Cart:     cartHandler,
-		Order:    orderHandler,
-		Coupon:   couponHandler,
-		TODO:     &handler.TODOHandler{},
+		Config:    cfg,
+		Category:  categoryHandler,
+		User:      userHandler,
+		Product:   productHandler,
+		Cart:      cartHandler,
+		Order:     orderHandler,
+		Coupon:    couponHandler,
+		Cache:     cacheHandler,
+		RateLimit: rateLimiter,
+		TODO:      &handler.TODOHandler{},
 	})
 
 	// ---------- 5. HTTP 服务 ----------
