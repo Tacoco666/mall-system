@@ -21,6 +21,7 @@ type Deps struct {
 	Product   *handler.ProductHandler
 	Cart      *handler.CartHandler
 	Order     *handler.OrderHandler
+	Refund    *handler.RefundHandler
 	Coupon    *handler.CouponHandler
 	Cache     *handler.CacheHandler
 	RateLimit middleware.RequestLimiter
@@ -86,6 +87,8 @@ func New(d Deps) *gin.Engine {
 	secured.GET("/orders/:id", d.Order.Get)
 	secured.POST("/orders/:id/cancel", d.Order.Cancel)
 	secured.POST("/orders/:id/confirm", d.Order.Confirm)
+	secured.POST("/orders/:id/refunds", d.Refund.Apply)
+	secured.GET("/orders/:id/refunds", d.Refund.List)
 
 	secured.POST("/coupons/:id/receive", middleware.RateLimit(d.RateLimit), d.Coupon.Receive)
 	secured.GET("/coupons/me", d.Coupon.Mine)
@@ -95,12 +98,16 @@ func New(d Deps) *gin.Engine {
 	// 注意它**不需要登录**——调用方是支付平台，不是用户。
 	// 它的身份验证靠的是「验签」，不是 token。
 	v1.POST("/payments/mock/notify", d.Order.MockNotify)
+	v1.POST("/payments/mock/refund/notify", d.Refund.MockNotify)
 
 	// ==================== 后台 ====================
 	admin := v1.Group("/admin", middleware.AuthRequired(d.Config.JWTSecret), middleware.AdminRequired())
 	{
 		admin.GET("/orders", d.Order.AdminList)
 		admin.POST("/orders/:id/ship", d.Order.Ship)
+		admin.GET("/refunds", d.Refund.AdminList)
+		admin.POST("/refunds/:id/reject", d.Refund.Reject)
+		admin.POST("/refunds/:id/approve", d.Refund.Approve)
 		admin.POST("/coupons", d.Coupon.Create)
 		admin.POST("/coupons/:id/status", d.Coupon.SetStatus)
 		admin.GET("/cache/stats", d.Cache.Stats)

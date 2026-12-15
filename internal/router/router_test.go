@@ -39,6 +39,14 @@ func newTestRouterWithDependencies(
 	repo service.OrderRepository,
 	rateLimiter middleware.RequestLimiter,
 ) http.Handler {
+	return newTestRouterWithRefundRepo(repo, rateLimiter, nil)
+}
+
+func newTestRouterWithRefundRepo(
+	repo service.OrderRepository,
+	rateLimiter middleware.RequestLimiter,
+	refundRepo service.RefundRepository,
+) http.Handler {
 	cfg := &config.Config{Env: "test", JWTSecret: testJWTSecret}
 	return New(Deps{
 		Config: cfg,
@@ -49,6 +57,7 @@ func newTestRouterWithDependencies(
 		Product:   handler.NewProductHandler(service.NewProductService(nil, nil)),
 		Cart:      handler.NewCartHandler(service.NewCartService(nil, nil)),
 		Order:     handler.NewOrderHandler(service.NewOrderService(repo, nil, 30*time.Minute, "test-pay-secret")),
+		Refund:    handler.NewRefundHandler(service.NewRefundService(refundRepo, "test-pay-secret")),
 		Coupon:    handler.NewCouponHandler(service.NewCouponService(nil)),
 		Cache:     handler.NewCacheHandler(appcache.NewProductCache(nil, 0, 0)),
 		RateLimit: rateLimiter,

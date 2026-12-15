@@ -471,7 +471,12 @@ func (s *OrderService) Cancel(
 	}, nil
 }
 
-func restoreOrderResources(ctx context.Context, tx repository.OrderTx, order *model.Order) error {
+type orderResourceTx interface {
+	RestoreStockAndReduceSales(ctx context.Context, productID uint64, quantity int) error
+	ReturnCoupon(ctx context.Context, order *model.Order) error
+}
+
+func restoreOrderResources(ctx context.Context, tx orderResourceTx, order *model.Order) error {
 	if err := restoreOrderInventory(ctx, tx, order.Items); err != nil {
 		return err
 	}
@@ -553,7 +558,7 @@ func mapOrderCouponError(err error) error {
 }
 
 // restoreOrderInventory acquires product locks in the same order as checkout.
-func restoreOrderInventory(ctx context.Context, tx repository.OrderTx, items []model.OrderItem) error {
+func restoreOrderInventory(ctx context.Context, tx orderResourceTx, items []model.OrderItem) error {
 	sort.Slice(items, func(i, j int) bool {
 		return items[i].ProductID < items[j].ProductID
 	})

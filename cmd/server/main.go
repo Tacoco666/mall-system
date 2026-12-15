@@ -101,6 +101,10 @@ func main() {
 		cfg.PaySecret,
 	)
 	orderHandler := handler.NewOrderHandler(orderSvc)
+	refundRepo := repository.NewRefundRepo(gdb)
+	refundSvc := service.NewRefundService(refundRepo, cfg.PaySecret, productDetailCache)
+	refundHandler := handler.NewRefundHandler(refundSvc)
+
 	couponRepo := repository.NewCouponRepo(gdb)
 	couponSvc := service.NewCouponService(couponRepo)
 	couponHandler := handler.NewCouponHandler(couponSvc)
@@ -112,6 +116,7 @@ func main() {
 		Product:   productHandler,
 		Cart:      cartHandler,
 		Order:     orderHandler,
+		Refund:    refundHandler,
 		Coupon:    couponHandler,
 		Cache:     cacheHandler,
 		RateLimit: rateLimiter,
