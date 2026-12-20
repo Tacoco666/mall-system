@@ -16,6 +16,7 @@ const (
 	OrderStatusShipped   int8 = 30 // 已发货
 	OrderStatusCompleted int8 = 40 // 已完成
 	OrderStatusCancelled int8 = 90 // 已取消
+	OrderStatusRefunded  int8 = 95 // 已退款
 )
 
 // orderTransitions 是订单状态机：key 是当前状态，value 是允许跳转到的状态。
@@ -25,10 +26,11 @@ const (
 // 否则半年后你会发现在 5 个地方各写了一套判断，而且互相矛盾。
 var orderTransitions = map[int8][]int8{
 	OrderStatusPending:   {OrderStatusPaid, OrderStatusCancelled},
-	OrderStatusPaid:      {OrderStatusShipped},
-	OrderStatusShipped:   {OrderStatusCompleted},
-	OrderStatusCompleted: {},
+	OrderStatusPaid:      {OrderStatusShipped, OrderStatusRefunded},
+	OrderStatusShipped:   {OrderStatusCompleted, OrderStatusRefunded},
+	OrderStatusCompleted: {OrderStatusRefunded},
 	OrderStatusCancelled: {},
+	OrderStatusRefunded:  {},
 }
 
 // CanTransit 判断状态流转是否合法。

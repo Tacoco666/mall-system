@@ -65,6 +65,9 @@ var (
 	ErrOrderStatus    = New(50002, "订单状态不允许该操作", http.StatusConflict)
 	ErrOrderNotYours  = New(50003, "不能操作他人的订单", http.StatusForbidden)
 	ErrPaySignInvalid = New(50004, "支付签名校验失败", http.StatusBadRequest)
+	ErrRefundExists   = New(50005, "该订单已有退款申请", http.StatusConflict)
+	ErrRefundNotFound = New(50006, "退款记录不存在", http.StatusNotFound)
+	ErrRefundStatus   = New(50007, "退款状态不允许该操作", http.StatusConflict)
 
 	ErrCouponNotFound    = New(60001, "优惠券不存在", http.StatusNotFound)
 	ErrCouponSoldOut     = New(60002, "优惠券已领完", http.StatusConflict)
