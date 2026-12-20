@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F6F4EF">
+<title>拾物 SHIWU · 精选生活好物</title>
+<meta name="description" content="拾物商城 —— 挑得慢一点，用得久一点。精选手机数码、家用电器、服饰鞋包、图书文娱与食品生鲜。">
+<link rel="icon" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="%231E4A3B"/><circle cx="32" cy="32" r="12" fill="%23F3EFE6"/></svg>'>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- 图标精灵 -->
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M4.8 20c.6-3.9 3.6-6.2 7.2-6.2s6.6 2.3 7.2 6.2"/></symbol>
+    <symbol id="i-cart" viewBox="0 0 24 24"><path d="M4 5h2.2l2 11h9.9l2-8H7"/><circle cx="9.5" cy="19.5" r="1.3"/><circle cx="17.5" cy="19.5" r="1.3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H5M11 6l-6 6 6 6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 4 2.4 5.2 5.6.7-4.1 3.9 1 5.6L12 16.7 7.1 19.4l1-5.6L4 9.9l5.6-.7z"/></symbol>
+    <symbol id="i-truck" viewBox="0 0 24 24"><path d="M3 6h11v10H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="1.6"/><circle cx="17.5" cy="18" r="1.6"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.5c0 4.2-2.9 7.4-7 9-4.1-1.6-7-4.8-7-9V6z"/><path d="m8.8 12 2.2 2.2 4.2-4.4"/></symbol>
+    <symbol id="i-return" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2.3 5.6"/><path d="M4 5v6h6"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.4"/><rect x="13" y="4" width="7" height="7" rx="1.4"/><rect x="4" y="13" width="7" height="7" rx="1.4"/><rect x="13" y="13" width="7" height="7" rx="1.4"/></symbol>
+    <symbol id="i-bag" viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/></symbol>
+    <symbol id="i-charger" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="m13.5 6.5-4 5.5h5l-4 5.5"/></symbol>
+    <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="2.5" y="14" width="4.5" height="7" rx="2"/><rect x="17" y="14" width="4.5" height="7" rx="2"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="3"/><circle cx="12" cy="15" r="3.2"/><circle cx="12" cy="7.5" r="1.6"/></symbol>
+    <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4.5" y="5" width="15" height="10" rx="1.6"/><path d="M3 18.5h18"/></symbol>
+    <symbol id="i-mug" viewBox="0 0 24 24"><path d="M5 6h11v9a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4z"/><path d="M16 8h2.5a2.5 2.5 0 0 1 0 5H16"/></symbol>
+    <symbol id="i-pillow" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="5"/><path d="M8 9.5c1.6 1.2 6.4 1.2 8 0M8 14.5c1.6-1.2 6.4-1.2 8 0"/></symbol>
+    <symbol id="i-candle" viewBox="0 0 24 24"><rect x="8" y="10" width="8" height="11" rx="1.5"/><path d="M12 10V7"/><path d="M12 3.2c1.6 1.5 1.6 3.2 0 3.8-1.6-.6-1.6-2.3 0-3.8z"/></symbol>
+    <symbol id="i-tray" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1.6"/><path d="M5 12v6h14v-6"/><path d="M9 15h6"/></symbol>
+    <symbol id="i-kettle" viewBox="0 0 24 24"><path d="M6 9h10v7a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z"/><path d="M16 11h2.5a2 2 0 0 1 0 4H16"/><path d="M8 9V7h6v2"/></symbol>
+    <symbol id="i-beans" viewBox="0 0 24 24"><ellipse cx="9" cy="10" rx="4.2" ry="6" transform="rotate(-25 9 10)"/><path d="M6.6 6.4c2 1.6 2.6 5.6.8 7.4"/><ellipse cx="15.5" cy="14.5" rx="4" ry="5.6" transform="rotate(25 15.5 14.5)"/><path d="M13.4 10.8c1.9 1.6 3 5 1.4 7"/></symbol>
+    <symbol id="i-bottle" viewBox="0 0 24 24"><path d="M10 3h4v3l2 3v10a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V9l2-3z"/><path d="M8 13h8"/></symbol>
+    <symbol id="i-teapot" viewBox="0 0 24 24"><path d="M5 12a6 6 0 0 1 6-6h3a6 6 0 0 1 6 6v3a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/><path d="M17 12h2.5a2 2 0 0 1 0 4H17"/><path d="M11 6V4h3"/></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 3.5h10v17l-5-3.6-5 3.6z"/></symbol>
+    <symbol id="i-notebook" viewBox="0 0 24 24"><rect x="6" y="3" width="13" height="18" rx="2"/><path d="M6 8h-2M6 12h-2M6 16h-2M10 7.5h5"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="m4 20 1.4-4.4L16.2 4.8a2 2 0 0 1 2.8 0l.2.2a2 2 0 0 1 0 2.8L8.4 18.6z"/><path d="M14.5 6.5 17.5 9.5"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M3.5 8 12 4l8.5 4v8L12 20l-8.5-4z"/><path d="M3.5 8 12 12l8.5-4M12 12v8"/></symbol>
+  </defs>
+</svg>
+
+<a class="skip" href="#app">跳到主要内容</a>
+
+<header class="header" id="header">
+  <div class="header-inner">
+    <a class="brand" href="#/" aria-label="拾物商城首页">
+      <span class="brand-mark">拾</span>
+      <span class="brand-text">
+        <strong>拾物</strong>
+        <em>SHIWU</em>
+      </span>
+    </a>
+
+    <nav class="nav" aria-label="主导航">
+      <a href="#/" data-nav="home">首页</a>
+      <a href="#/list" data-nav="list">全部商品</a>
+      <a href="#/list?cat=digital" data-nav="digital">手机数码</a>
+      <a href="#/orders" data-nav="orders">我的订单</a>
+    </nav>
+
+    <div class="header-tools">
+      <form class="search" id="search-form" role="search">
+        <button type="button" class="icon-btn" id="search-toggle" aria-label="搜索">
+          <svg><use href="#i-search"></use></svg>
+        </button>
+        <input type="search" id="search-input" name="q" placeholder="搜索商品…" aria-label="搜索商品">
+      </form>
+
+      <a class="icon-btn" href="#/login" id="user-btn" aria-label="登录 / 我的账户">
+        <svg><use href="#i-user"></use></svg>
+      </a>
+
+      <a class="icon-btn cart-btn" href="#/cart" aria-label="购物车">
+        <svg><use href="#i-cart"></use></svg>
+        <span class="badge" id="cart-badge" hidden>0</span>
+      </a>
+    </div>
+  </div>
+</header>
+
+<main id="app" tabindex="-1"></main>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div class="footer-brand">
+      <span class="brand-mark">拾</span>
+      <div>
+        <strong>拾物 SHIWU</strong>
+        <p>挑得慢一点，用得久一点。</p>
+      </div>
+    </div>
+    <div class="footer-cols">
+      <div>
+        <h4>选购</h4>
+        <a href="#/list">全部商品</a>
+        <a href="#/list?cat=digital">数码周边</a>
+        <a href="#/list?cat=home">家居生活</a>
+      </div>
+      <div>
+        <h4>服务</h4>
+        <a href="#/orders">订单查询</a>
+        <a href="#/cart">购物车</a>
+        <a href="#/login">会员登录</a>
+      </div>
+      <div>
+        <h4>关于</h4>
+        <a href="#/">品牌故事</a>
+        <a href="#/">联系我们</a>
+        <a href="#/admin">后台入口</a>
+      </div>
+    </div>
+  </div>
+  <div class="footer-bottom">
+    <span>© 2026 拾物 SHIWU · 本站为教学演示项目，商品与价格均非真实交易</span>
+    <span>Go + Gin · 前端原生 JS</span>
+  </div>
+</footer>
+
+<!-- 移动端底部导航 -->
+<nav class="tabbar" aria-label="快捷导航">
+  <a href="#/" data-nav="home"><svg><use href="#i-home"></use></svg><span>首页</span></a>
+  <a href="#/list" data-nav="list"><svg><use href="#i-grid"></use></svg><span>分类</span></a>
+  <a href="#/cart" data-nav="cart" class="tab-cart">
+    <svg><use href="#i-bag"></use></svg><span>购物车</span>
+    <span class="badge tab-badge" id="tab-badge" hidden>0</span>
+  </a>
+  <a href="#/orders" data-nav="orders"><svg><use href="#i-box"></use></svg><span>订单</span></a>
+  <a href="#/login" data-nav="login"><svg><use href="#i-user"></use></svg><span>我的</span></a>
+</nav>
+
+<div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
