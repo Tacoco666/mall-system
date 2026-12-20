@@ -111,6 +111,7 @@ func main() {
 	// ---------- 4. 路由 ----------
 	r := router.New(router.Deps{
 		Config:    cfg,
+		WebDir:    "web",
 		Category:  categoryHandler,
 		User:      userHandler,
 		Product:   productHandler,

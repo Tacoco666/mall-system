@@ -2,6 +2,7 @@ package router
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -16,6 +17,7 @@ import (
 // 以后加一个 handler 不用改所有调用点。
 type Deps struct {
 	Config    *config.Config
+	WebDir    string
 	Category  *handler.CategoryHandler
 	User      *handler.UserHandler
 	Product   *handler.ProductHandler
@@ -112,6 +114,18 @@ func New(d Deps) *gin.Engine {
 		admin.POST("/coupons/:id/status", d.Coupon.SetStatus)
 		admin.GET("/cache/stats", d.Cache.Stats)
 		admin.POST("/products/:id/status", d.TODO.TODO("商品上下架"))
+	}
+
+	if d.WebDir != "" {
+		webServer := http.FileServer(http.Dir(d.WebDir))
+		r.NoRoute(func(c *gin.Context) {
+			path := c.Request.URL.Path
+			if path == "/api" || strings.HasPrefix(path, "/api/") {
+				c.Status(http.StatusNotFound)
+				return
+			}
+			webServer.ServeHTTP(c.Writer, c.Request)
+		})
 	}
 
 	return r

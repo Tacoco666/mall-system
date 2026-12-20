@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -47,9 +49,19 @@ func newTestRouterWithRefundRepo(
 	rateLimiter middleware.RequestLimiter,
 	refundRepo service.RefundRepository,
 ) http.Handler {
+	return newTestRouterWithStaticDir(repo, rateLimiter, refundRepo, "")
+}
+
+func newTestRouterWithStaticDir(
+	repo service.OrderRepository,
+	rateLimiter middleware.RequestLimiter,
+	refundRepo service.RefundRepository,
+	webDir string,
+) http.Handler {
 	cfg := &config.Config{Env: "test", JWTSecret: testJWTSecret}
 	return New(Deps{
 		Config: cfg,
+		WebDir: webDir,
 		// 分类 handler 依赖 service，service 依赖 repo。
 		// 这里只用路由，不会真的调它，所以 repo 传 nil 是安全的。
 		Category:  handler.NewCategoryHandler(service.NewCategoryService(nil)),
@@ -401,6 +413,40 @@ func Test每个响应都带requestID(t *testing.T) {
 
 	if w.Header().Get("X-Request-ID") == "" {
 		t.Error("响应头缺少 X-Request-ID，线上排障会很难受")
+	}
+}
+
+func Test静态前端服务(t *testing.T) {
+	webDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<h1>SHIWU</h1>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(webDir, "styles.css"), []byte("body{color:#000}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	router := newTestRouterWithStaticDir(nil, nil, nil, webDir)
+	tests := []struct {
+		path       string
+		wantStatus int
+		wantBody   string
+	}{
+		{path: "/", wantStatus: http.StatusOK, wantBody: "<h1>SHIWU</h1>"},
+		{path: "/styles.css", wantStatus: http.StatusOK, wantBody: "body{color:#000}"},
+		{path: "/api/v1/not-found", wantStatus: http.StatusNotFound},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tt.path, nil))
+			if w.Code != tt.wantStatus {
+				t.Fatalf("期望 HTTP %d，实际 %d，响应：%s", tt.wantStatus, w.Code, w.Body.String())
+			}
+			if tt.wantBody != "" && !strings.Contains(w.Body.String(), tt.wantBody) {
+				t.Errorf("响应体不包含 %q：%s", tt.wantBody, w.Body.String())
+			}
+		})
 	}
 }
 

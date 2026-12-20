@@ -32,6 +32,7 @@ ENV TZ=Asia/Shanghai
 
 WORKDIR /app
 COPY --from=builder /out/server /app/server
+COPY --from=builder /src/web /app/web
 
 # 不要用 root 跑服务。容器里逃逸的前提之一就是进程有 root 权限。
 USER app
