@@ -7,6 +7,9 @@ FROM golang:1.27-alpine AS builder
 
 WORKDIR /src
 
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+
 # 先只拷依赖清单再下载。这样只要你没改依赖，这一层就能命中缓存，
 # 后面改业务代码时不用每次重新下载几百兆的模块。
 COPY go.mod go.sum ./

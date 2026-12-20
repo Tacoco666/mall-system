@@ -1,0 +1,14 @@
+.git
+.gitignore
+.env
+.env.*
+.idea
+.vscode
+bin
+tmp
+logs
+*.log
+*.exe
+*.test
+*.tar
+coverage.out
