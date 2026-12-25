@@ -1,7 +1,9 @@
 package router
 
 import (
-	"net/http"
+	"net/http" //Go 标准库里的 HTTP 包，提供 HTTP 请求、响应和状态码等基础功能。
+
+	//在 Gin 项目里，常用它来引用 HTTP 状态码，例如 http.StatusOK（200）或 http.StatusNotFound（404），再传给 Gin 的响应方法
 	"strings"
 
 	"github.com/gin-gonic/gin"

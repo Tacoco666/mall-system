@@ -1,153 +1,289 @@
-# mall-backend
+# Mall Backend
 
-一个用 Go 写的商城后端骨架。**骨架的意思是：地基、水电、承重墙都打好了，房间要你自己隔。**
+一个使用 Go 构建的商城系统，覆盖商品浏览、用户认证、购物车、订单、模拟支付、优惠券、退款售后和后台管理等核心流程。
 
-- 已经能用：服务启动、优雅关闭、日志、统一响应、错误码、数据库连接、分类模块（完整样板）、测试框架
-- 还没写：商品、用户、鉴权、购物车、订单、支付、缓存、后台 —— 这些是你要写的
+项目重点不只是实现接口，而是把一个商城后端从业务建模、事务处理、缓存与限流，一直到 Docker 部署完整串起来。
 
-每周做什么，看 [docs/ROADMAP.md](docs/ROADMAP.md)。
+## 功能概览
 
----
+- 用户注册、登录、JWT 鉴权和管理员权限控制
+- 商品分类、商品列表、详情、创建、编辑和删除
+- 购物车增删改查
+- 订单预览、创建、列表、详情、取消、发货和确认收货
+- 订单超时自动关闭，并恢复库存和相关优惠券资源
+- 模拟支付回调，支持签名校验和重复回调幂等处理
+- 优惠券创建、启用、领取、查询和下单抵扣
+- 用户申请退款、退款历史、管理员审核和模拟退款回调
+- 退款完成后的订单状态变更、库存和销量回退
+- Redis 商品详情缓存、空值缓存、缓存失效和缓存统计
+- Redis Lua + Sorted Set 滑动窗口限流
+- 管理员订单、退款和缓存统计接口
+- Docker 多阶段构建、Nginx 反向代理和前端静态资源托管
 
-## 5 分钟跑起来
+## 技术栈
+
+| 类别 | 技术 |
+| --- | --- |
+| 语言 | Go |
+| Web | Gin |
+| ORM | GORM |
+| 数据库 | MySQL / MariaDB |
+| 缓存与限流 | Redis |
+| 鉴权 | JWT |
+| 容器化 | Docker、Docker Compose |
+| Web 入口 | Nginx |
+| 测试 | Go testing、httptest |
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    User["浏览器 / 管理员"]
+    Nginx["Nginx"]
+    App["Go + Gin<br/>mall-backend"]
+    MySQL[("MySQL / MariaDB")]
+    Redis[("Redis")]
+
+    User -->|"页面与 /api/v1 请求"| Nginx
+    Nginx --> App
+    App -->|"GORM / 事务"| MySQL
+    App -->|"商品缓存 / 限流"| Redis
+```
+
+应用内部采用分层设计：
+
+```text
+Router
+  -> Middleware
+  -> Handler
+  -> Service
+  -> Repository
+  -> MySQL / Redis
+```
+
+- `router`：集中定义 API 路由和鉴权、限流规则
+- `handler`：解析请求参数并返回统一响应
+- `service`：承载订单、退款、库存、优惠券等业务规则
+- `repository`：负责数据库查询和事务操作
+- `model`：定义数据库模型和状态
+- `dto`：定义接口请求和响应结构
+- `pkg`：数据库、缓存、JWT、金额、日志和统一响应等基础设施
+
+## 业务闭环
+
+### 订单流程
+
+```text
+创建订单
+  -> 待支付
+  -> 支付回调
+  -> 已支付
+  -> 管理员发货
+  -> 用户确认收货
+```
+
+订单超时后由后台 Worker 自动执行：
+
+```text
+待支付订单超时
+  -> 自动取消
+  -> 恢复商品库存
+  -> 恢复销量
+  -> 恢复已占用优惠券
+```
+
+### 退款流程
+
+```text
+用户申请退款
+  -> 管理员审核
+  -> 审核通过
+  -> 模拟退款回调
+  -> 退款完成
+  -> 订单关闭并回退商品资源
+```
+
+支付和退款回调不依赖用户登录 Token，而是通过签名校验、状态机和条件更新保证回调安全及幂等。
+
+## 本地运行
+
+### 方式一：完整 Docker Compose 环境
+
+需要安装 Docker Desktop：
 
 ```bash
-# 1. 起数据库（需要先装 Docker Desktop）
-docker compose up -d
+docker compose up -d --build
+```
 
-# 2. 配置
+该命令会启动：
+
+- MySQL
+- Redis
+- Mall Go 应用
+
+检查服务：
+
+```bash
+curl http://localhost:8080/healthz
+```
+
+预期响应：
+
+```json
+{"env":"dev","status":"ok"}
+```
+
+停止服务：
+
+```bash
+docker compose down
+```
+
+停止服务并删除本地数据库、Redis 数据：
+
+```bash
+docker compose down -v
+```
+
+### 方式二：本机运行 Go 服务
+
+先启动 MySQL 和 Redis：
+
+```bash
+docker compose up -d mysql redis
+```
+
+复制配置文件：
+
+```bash
 cp .env.example .env
-
-# 3. 建表 + 灌 50 条测试数据
-make seed
-
-# 4. 启动
-make run
 ```
 
-另开一个终端验证：
+然后运行：
 
 ```bash
-curl -s localhost:8080/healthz
-# {"env":"dev","status":"ok"}
-
-curl -s localhost:8080/api/v1/categories
-# {"code":0,"message":"ok","data":[...]}
-
-curl -s localhost:8080/api/v1/products
-# {"code":50001,"message":"该接口尚未实现：商品列表：分页 + 分类筛选 + 关键词 + 价格排序",...}
+go run ./cmd/server
 ```
 
-最后那条 501 就是你的待办清单。**每实现一个接口，它就少一条。**
+Windows PowerShell 可以使用：
 
----
-
-## 目录结构
-
-```
-.
-├── cmd/server/main.go          程序入口：装配依赖 + 启动 + 优雅关闭
-├── internal/
-│   ├── config/                 配置（环境变量）
-│   ├── model/                  表结构定义（GORM model）
-│   ├── dto/                    接口入参出参（不是 model）
-│   ├── repository/             数据访问层：只写 SQL，不做业务判断
-│   ├── service/                业务层：所有规则都在这里
-│   ├── handler/                HTTP 层：解析参数 → 调 service → 写响应
-│   ├── middleware/             中间件：日志、recover、CORS、鉴权
-│   └── router/router.go        全项目唯一的接口清单
-├── pkg/                        可复用的通用包
-│   ├── response/               统一响应格式
-│   ├── errcode/                错误码表
-│   ├── money/                  金额类型（int64 分）
-│   ├── db/  cache/  logger/    基础设施封装
-├── scripts/seed/               造测试数据的独立小程序
-├── docs/ROADMAP.md             每周任务清单
-├── docker-compose.yml          本地 MySQL + Redis
-├── Dockerfile                  生产镜像（多阶段构建）
-└── Makefile                    常用命令
+```powershell
+Copy-Item .env.example .env
+go run .\cmd\server
 ```
 
-**为什么这么分？** 一句话：让「改一个地方」时你不必读完全部代码。
-
-| 你改的是 | 只改这一层 | 举例 |
-|---|---|---|
-| 表结构 | `model` | 商品加一个 `brand` 字段 |
-| SQL / 查询 | `repository` | 商品列表要按销量排序 |
-| 业务规则 | `service` | 库存不足时不允许下单 |
-| 接口参数 | `dto` + `handler` | 列表接口加一个 `min_price` 筛选 |
-| 接口地址 | `router` | 把 `/products` 改成 `/goods` |
-
----
-
-## 三条硬约定（违反了会很难查）
-
-### 1. 金额永远是 `money.Money`（= int64 分）
-
-```go
-price := money.Yuan(99)      // 99 元
-total := price.Mul(3)        // 297.00 元，内部是 29700
-fmt.Println(total)           // 297.00
-```
-
-不要用 `float64`。`0.1 + 0.2 != 0.3`，一分钱的误差足以让对账永远对不平。
-
-### 2. 响应永远是 `{code, message, data}`
-
-```go
-response.OK(c, data)         // 200
-response.Created(c, data)    // 201
-response.Page(c, list, total, page, size)
-response.Fail(c, err)        // 唯一的错误出口，别处不要 c.JSON(500, ...)
-```
-
-`code == 0` 表示成功，非 0 是业务错误码。HTTP 状态码表达大类，业务码表达细分。
-
-### 3. 错误从 `errcode` 里取，不要临时 `errors.New`
-
-```go
-return errcode.ErrStockNotEnough   // 已经带好了 code / 文案 / HTTP 状态
-```
-
-要加新错误，先想清楚属于哪一段（10xxx 通用、20xxx 用户、30xxx 商品、40xxx 购物车、50xxx 订单），加到 `pkg/errcode/errcode.go`。
-
----
-
-## 常见命令
+## 常用命令
 
 ```bash
-make run      # 启动
-make test     # 跑测试
-make race     # 竞态检测（第 7 周查并发 bug 必用）
-make seed     # 灌测试数据
-make up/down  # 起停数据库
-make reset    # 清库重来（数据全丢）
-
-make deploy   # 部署到服务器（用法：make deploy HOST=root@1.2.3.4）
-make logs-server  # 看线上日志（用法：make logs-server HOST=root@1.2.3.4）
+make test       # 运行全部测试
+make vet        # 运行 go vet
+make cover      # 查看测试覆盖率
+make build      # 编译 Linux 二进制
+make seed       # 写入本地测试数据
+make up         # 启动 MySQL 和 Redis
+make up-app     # 构建并启动完整 Compose 环境
+make down       # 停止 Compose 服务
 ```
 
-## 线上环境
+## API 示例
 
-当前部署在 **8.137.199.18**，只监听 `127.0.0.1:8080`（故意不对外暴露），跑在 systemd 里，用低权限用户 `mallapp`。
+公开商品接口：
 
 ```bash
-make deploy HOST=root@8.137.199.18   # 重新部署
-ssh -L 8080:127.0.0.1:8080 root@8.137.199.18   # 本地打开 http://localhost:8080
+curl "http://localhost:8080/api/v1/products?page=1&page_size=10"
+curl "http://localhost:8080/api/v1/products/1"
 ```
 
-> 这台机器上还跑着别的业务（nginx + node 的 xiaoyi.homes、MariaDB 的 real_estate 库），
-> 所以本项目只做加法：独立数据库、独立账号、独立 systemd 服务、内存上限 192 MB。
-> 装机细节见 **[deploy/server-setup.md](deploy/server-setup.md)** 最后一节。
+注册用户：
 
-**Redis 目前没装**，`REDIS_ADDR` 留空（缓存逻辑本来就是可选的）。第 9 周讲缓存前再装，装上后把地址填进 `.env` 即可。
+```bash
+curl -X POST "http://localhost:8080/api/v1/auth/register" \
+  -H "Content-Type: application/json" \
+  -d '{"phone":"13800138001","password":"abc12345"}'
+```
 
----
+接口统一返回：
 
-## 调试技巧
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {}
+}
+```
 
-**看 SQL**：GORM 默认已经开了 `Info` 日志，每条 SQL 都会打在终端上。如果看不到，检查 `pkg/db/db.go` 里的 `LogMode`。
+金额统一使用整数分保存，避免浮点数计算带来的精度问题。
 
-**看请求链路**：每个响应头都有 `X-Request-ID`，日志里也带，出问题时用它在日志里搜。
+## 配置说明
 
-**断点调试**：VS Code 里按 F5（需要 `.vscode/launch.json`），比 `fmt.Println` 高效得多。卡住超过 20 分钟就用它。
+配置通过环境变量读取，示例见 `.env.example`。
+
+生产环境至少需要替换：
+
+- `DB_DSN`
+- `JWT_SECRET`
+- `PAY_SECRET`
+- `REDIS_ADDR`
+- `HTTP_ADDR`
+
+不要将 `.env`、生产密钥、数据库密码或镜像 tar 包提交到公开仓库。
+
+## Docker 部署
+
+项目提供多阶段 `Dockerfile`：
+
+1. 使用 Go builder 镜像编译静态二进制。
+2. 使用 Alpine 运行二进制和前端静态资源。
+3. 使用非 root 用户运行应用。
+
+构建镜像：
+
+```bash
+docker build \
+  --build-arg GOPROXY=https://goproxy.cn,direct \
+  -t mall-backend:latest .
+```
+
+生产环境通常由 Nginx 提供公网入口，再反向代理到 Go 容器。应用同时提供：
+
+- `/healthz` 健康检查
+- `/api/v1/...` 后端 API
+- `web/` 目录中的前端静态资源
+
+## 测试与质量检查
+
+```bash
+go test ./...
+go vet ./...
+```
+
+项目包含 Service、Middleware、Cache、Router 和退款回调相关测试。订单、退款和库存等关键状态变更通过事务和条件更新处理，避免重复请求造成重复扣减或重复回退。
+
+## 当前边界
+
+- 支付使用模拟回调，不连接真实支付平台。
+- 商品图片使用示例地址，不包含对象存储和图片上传服务。
+- 订单超时关闭使用进程内定时 Worker，暂未引入消息队列。
+- 商品上下架管理接口仍待补充。
+- HTTPS、定时数据库备份和完整压测数据需要根据实际生产环境单独配置和验证。
+
+## 项目目录
+
+```text
+cmd/server/          应用入口和依赖装配
+internal/config/     配置加载
+internal/model/      数据模型和开发环境迁移
+internal/dto/        请求与响应 DTO
+internal/handler/    HTTP Handler
+internal/service/    业务服务
+internal/repository/ 数据访问和事务
+internal/middleware/ 鉴权、日志、限流、CORS
+internal/router/     路由清单
+pkg/                 数据库、缓存、JWT、金额、日志等基础设施
+scripts/seed/        本地测试数据脚本
+web/                 前端静态资源
+deploy/              部署相关文件
+Dockerfile           生产镜像构建
+docker-compose.yml   本地完整环境
+```
+

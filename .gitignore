@@ -2,6 +2,8 @@
 bin/
 *.exe
 *.test
+coverage
+coverage.out
 
 # 环境变量（含密码和密钥，绝对不能提交）
 .env
